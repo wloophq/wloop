@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/automation/automationtest"
 	"github.com/wloophq/wloop/internal/core/gates"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/port"
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/daemon"
@@ -189,7 +189,7 @@ func (r *foldRig) open(t *testing.T, id task.ID, title string, u unit.Unit, at t
 func (r *foldRig) sweep(t *testing.T) {
 	t.Helper()
 	for range 2 {
-		if _, _, err := r.eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+		if _, _, err := r.eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +23,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/automation/automationtest"
 	"github.com/wloophq/wloop/internal/core/change"
 	"github.com/wloophq/wloop/internal/core/gates"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/port"
 	"github.com/wloophq/wloop/internal/core/turns"
 	"github.com/wloophq/wloop/internal/domain/gate"
@@ -185,7 +185,7 @@ func (r *planRig) engine(d *Deps) *automation.Engine {
 
 func (r *planRig) sweep(t *testing.T) {
 	t.Helper()
-	if _, _, err := r.eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := r.eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -33,7 +33,7 @@ func endsOf(s *Server, name string, fail *bool) func() {
 		}
 		return "", "", nil
 	})
-	j.onEnd = s.jobEnded
+	j.onStatus = s.jobEnded
 	s.jobs[name] = j
 	return func() { j.once(context.Background(), func(string, ...any) {}, s.jobDone) }
 }

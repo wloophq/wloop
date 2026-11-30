@@ -181,8 +181,8 @@ type recLock struct {
 	held bool
 }
 
-func (l *recLock) Lock()   { l.mu.Lock(); l.held = true }
-func (l *recLock) Unlock() { l.held = false; l.mu.Unlock() }
+func (l *recLock) LockContext(context.Context) error { l.mu.Lock(); l.held = true; return nil }
+func (l *recLock) Unlock()                           { l.held = false; l.mu.Unlock() }
 func (l *recLock) tag() string {
 	if l.held {
 		return "locked:"
@@ -1406,9 +1406,10 @@ type pauseLock struct {
 	sync.Mutex
 }
 
-func (l *pauseLock) Lock() {
+func (l *pauseLock) LockContext(context.Context) error {
 	l.Mutex.Lock()
 	l.r.pause = automation.Pause{On: true}
+	return nil
 }
 
 func TestAPauseSetBeforeTheLockDropsTheRun(t *testing.T) {
@@ -1675,12 +1676,13 @@ type actLock struct {
 	act func()
 }
 
-func (l *actLock) Lock() {
+func (l *actLock) LockContext(context.Context) error {
 	l.Mutex.Lock()
 	if l.act != nil {
 		l.act()
 		l.act = nil
 	}
+	return nil
 }
 
 func TestAnItemActedOnBeforeTheLockIsNotRunAgain(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/wloophq/wloop/internal/meter"
-	"github.com/wloophq/wloop/internal/procgroup"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 type Cmd struct {

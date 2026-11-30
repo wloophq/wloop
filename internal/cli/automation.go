@@ -550,8 +550,8 @@ func (p enginePlans) Plans(ctx context.Context) (map[unit.Unit]rmoverlay.Pending
 // meter scope and meters the sweep's wait for the loop lock.
 type meteredEngine struct{ *automation.Engine }
 
-func (m meteredEngine) Sweep(ctx context.Context, loop sync.Locker) (string, string, error) {
-	return m.Engine.Sweep(ctx, meteredLock{ctx: ctx, l: loop})
+func (m meteredEngine) Sweep(ctx context.Context, loop automation.Locker) (string, string, error) {
+	return m.Engine.Sweep(ctx, meteredLock{l: loop})
 }
 
 func (m meteredEngine) Release(ctx context.Context, g gate.Gate) error {
@@ -566,15 +566,12 @@ func (m meteredEngine) Act(ctx context.Context, id string, a workflow.Action, gu
 	return m.Engine.Act(ctx, id, a, guidance)
 }
 
-type meteredLock struct {
-	ctx context.Context
-	l   sync.Locker
-}
+type meteredLock struct{ l automation.Locker }
 
-func (m meteredLock) Lock() {
-	_, wait := meter.Start(m.ctx, "lockwait")
-	m.l.Lock()
-	wait.End()
+func (m meteredLock) LockContext(ctx context.Context) error {
+	_, wait := meter.Start(ctx, "lockwait")
+	defer wait.End()
+	return m.l.LockContext(ctx)
 }
 
 func (m meteredLock) Unlock() { m.l.Unlock() }

@@ -4,12 +4,12 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/automation/automationtest"
+	"github.com/wloophq/wloop/internal/core/lock"
 	dintent "github.com/wloophq/wloop/internal/domain/intent"
 	"github.com/wloophq/wloop/internal/domain/round"
 	"github.com/wloophq/wloop/internal/domain/unit"
@@ -64,7 +64,7 @@ func silentFacts(days int, last time.Time) workflow.Facts {
 
 func (r *silentRig) items(t *testing.T) []workflow.Item {
 	t.Helper()
-	if _, _, err := r.eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := r.eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	items, err := r.eng.Ledger.Items(context.Background(), automation.Filter{Workflow: nudgeSilent})

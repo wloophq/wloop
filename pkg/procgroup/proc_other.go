@@ -7,8 +7,14 @@ import "os/exec"
 // Run runs cmd; without process groups, cancellation kills the child alone.
 func Run(cmd *exec.Cmd) error {
 	cmd.WaitDelay = grace
-	return cmd.Run()
+	return exited(cmd, cmd.Run())
 }
+
+// RunWithoutTerminal runs cmd as Run does.
+func RunWithoutTerminal(cmd *exec.Cmd) error { return Run(cmd) }
+
+// RunInGroup runs cmd as Run does.
+func RunInGroup(cmd *exec.Cmd) error { return Run(cmd) }
 
 // KillAll does nothing without process groups.
 func KillAll() {}

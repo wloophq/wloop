@@ -1300,7 +1300,7 @@ func TestDaemonReadsSpawnNoGh(t *testing.T) {
 		}},
 		{"slow", true, func(ctx context.Context) error { _, _, err := d.Collector.SlowJob(ctx); return err }},
 		{"sweep", false, func(ctx context.Context) error {
-			_, _, err := d.Sweep.Sweep(ctx, &sync.Mutex{})
+			_, _, err := d.Sweep.Sweep(ctx, &lock.Mutex{})
 			return err
 		}},
 	}

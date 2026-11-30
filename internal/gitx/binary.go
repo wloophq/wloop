@@ -1,12 +1,15 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
 	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 // xcrunShim is the git macOS ships in /usr/bin: a stub that asks xcrun for
@@ -17,7 +20,11 @@ const xcrunShim = "/usr/bin/git"
 var developerGit = sync.OnceValue(func() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "xcrun", "--find", "git").Output()
+	var stdout bytes.Buffer
+	cmd := exec.CommandContext(ctx, "xcrun", "--find", "git")
+	cmd.Stdout = &stdout
+	err := procgroup.Run(cmd)
+	out := stdout.Bytes()
 	if err != nil {
 		return ""
 	}

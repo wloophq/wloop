@@ -4,10 +4,10 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/wloophq/wloop/internal/core/gates"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/domain/gate"
 	"github.com/wloophq/wloop/internal/domain/task"
 )
@@ -32,7 +32,7 @@ func TestGateOpenStepOpensAProfileGate(t *testing.T) {
 	r.te.wireSubjects(&serveWiring{DB: r.db, Cfg: r.te.cfg, Engine: &ed})
 	eng := r.te.newEngine(ed)
 	for range 2 {
-		if _, _, err := eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+		if _, _, err := eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -64,7 +64,7 @@ func TestGateOpenStepOpensAProfileGate(t *testing.T) {
 	r2.te.newGates(r2.db, t.Logf)
 	ed2 := engineDeps{DB: r2.db, SessionFacts: noUnits{}, WorkspaceFacts: noUnits{}}
 	r2.te.wireSubjects(&serveWiring{DB: r2.db, Cfg: r2.te.cfg, Engine: &ed2})
-	if _, _, err := r2.te.newEngine(ed2).Sweep(ctx, &sync.Mutex{}); err != nil {
+	if _, _, err := r2.te.newEngine(ed2).Sweep(ctx, &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	gs, err = r2.db.Gates(r2.te.Now).OfTask(ctx, "t-02")
@@ -102,7 +102,7 @@ func TestAWorkflowTriggersOnAResolvedStepGate(t *testing.T) {
 	ed := engineDeps{DB: r.db, SessionFacts: noUnits{}, WorkspaceFacts: noUnits{}}
 	r.te.wireSubjects(&serveWiring{DB: r.db, Cfg: r.te.cfg, Engine: &ed})
 	eng := r.te.newEngine(ed)
-	if _, _, err := eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	gs, err := r.db.Gates(r.te.Now).OfTask(ctx, "t-01")
@@ -116,7 +116,7 @@ func TestAWorkflowTriggersOnAResolvedStepGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, _, err := eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+		if _, _, err := eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 			t.Fatal(err)
 		}
 	}

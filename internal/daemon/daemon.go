@@ -56,8 +56,8 @@ import (
 	"github.com/wloophq/wloop/internal/domain/unit"
 	intentload "github.com/wloophq/wloop/internal/intent"
 	"github.com/wloophq/wloop/internal/meter"
-	"github.com/wloophq/wloop/internal/procgroup"
 	"github.com/wloophq/wloop/internal/readmodel"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 // ShutdownGrace is how long the daemon waits for open requests to finish when
@@ -718,7 +718,8 @@ func (s *Server) reconcileTurns(ctx context.Context) {
 // startJobs starts every job's loop on wg once the start-up reconcile ends.
 func (s *Server) startJobs(ctx context.Context, wg *sync.WaitGroup) {
 	for _, j := range s.jobs {
-		j.onEnd = s.jobEnded
+		j.onStatus = s.jobEnded
+		j.dump = s.dumpGoroutines
 		wg.Go(func() {
 			select {
 			case <-s.reconcile.done:

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/wloophq/wloop/internal/domain/pr"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 // Event is a stored event row of an inventory database.
@@ -29,7 +30,7 @@ func Events(ctx context.Context, t *testing.T, path string, ref pr.Ref) []Event 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "sqlite3", "-readonly", "-json", "file:"+path+"?mode=ro", q)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.Run(cmd); err != nil {
 		t.Fatalf("events of %s: %v: %s", ref, err, strings.TrimSpace(stderr.String()))
 	}
 	var evs []Event

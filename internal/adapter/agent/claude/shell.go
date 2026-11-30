@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wloophq/wloop/internal/procgroup"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 // Shell runs a claude call with env applied over this process's environment,

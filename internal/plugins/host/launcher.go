@@ -5,8 +5,8 @@ import (
 	"os/exec"
 	"sync"
 
-	"github.com/wloophq/wloop/internal/procgroup"
 	"github.com/wloophq/wloop/pkg/plugin"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 // ExecLauncher starts plugin binaries as children of the daemon, each the

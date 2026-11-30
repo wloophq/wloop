@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/wloophq/wloop/internal/core/automation"
@@ -18,7 +17,7 @@ import (
 // Sweeper is the sweep job's port.
 type Sweeper interface {
 	// Sweep plans without loop and takes loop only to act on the plan.
-	Sweep(ctx context.Context, loop sync.Locker) (summary, skipped string, err error)
+	Sweep(ctx context.Context, loop automation.Locker) (summary, skipped string, err error)
 	// Due is the earliest instant a decision of the last sweep changes with
 	// no input changing: conflict window end, start block day, cap rollover
 	// with a capped step, a review turn reaching the 30-day cutoff. Zero
@@ -55,8 +54,10 @@ type Plan interface {
 // whole under the loop lock.
 type SweepFunc func(ctx context.Context) (summary, skipped string, err error)
 
-func (f SweepFunc) Sweep(ctx context.Context, loop sync.Locker) (string, string, error) {
-	loop.Lock()
+func (f SweepFunc) Sweep(ctx context.Context, loop automation.Locker) (string, string, error) {
+	if err := loop.LockContext(ctx); err != nil {
+		return "", "", err
+	}
 	defer loop.Unlock()
 	return f(ctx)
 }

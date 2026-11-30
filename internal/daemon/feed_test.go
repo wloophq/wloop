@@ -241,7 +241,7 @@ func TestIdleCyclePublishesNoRowChange(t *testing.T) {
 		fast := newJob("fast", time.Hour, time.Minute, func(ctx context.Context) (string, string, error) {
 			return sweepOutcome(sweepReport{Queries: 1}, inventorytest.Of(s.store()).UpsertPR(ctx, feedPR()))
 		})
-		fast.onEnd = s.jobEnded
+		fast.onStatus = s.jobEnded
 		fast.once(context.Background(), func(string, ...any) {}, s.jobDone)
 		got := collectFor(msgs, healthQuiet+time.Second)
 		health := 0

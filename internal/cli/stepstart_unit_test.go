@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/headless"
 	"github.com/wloophq/wloop/internal/core/ingest/ingesttest"
 	"github.com/wloophq/wloop/internal/core/intake"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/turns"
 	"github.com/wloophq/wloop/internal/core/turns/turnstest"
 	dintent "github.com/wloophq/wloop/internal/domain/intent"
@@ -178,7 +178,7 @@ func (r *unitStartRig) engine(w workflow.Workflow) *automation.Engine {
 
 func (r *unitStartRig) sweep(t *testing.T, eng *automation.Engine) {
 	t.Helper()
-	if _, _, err := eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := eng.DueRun(context.Background()); err != nil {

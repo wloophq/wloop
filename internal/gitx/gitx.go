@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wloophq/wloop/internal/meter"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 type Runner interface {
@@ -44,19 +45,25 @@ func subcommand(args []string) string {
 	return "git"
 }
 
-type Exec struct{}
+// Exec runs Bin, the git Binary picks when empty, with no terminal for git
+// or ssh to prompt on.
+type Exec struct{ Bin string }
 
-func (Exec) Run(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+func (e Exec) Run(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, Binary(), append([]string{"-C", dir}, args...)...)
+	bin := e.Bin
+	if bin == "" {
+		bin = Binary()
+	}
+	cmd := exec.CommandContext(ctx, bin, append([]string{"-C", dir}, args...)...)
 	if len(env) > 0 {
 		cmd.Env = append(cmd.Environ(), env...)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.RunWithoutTerminal(cmd); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()

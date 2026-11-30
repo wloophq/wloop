@@ -9,7 +9,7 @@ description: Find out why something did not happen, with doctor, the plan and th
 {{command}} doctor
 ```
 
-`doctor` changes nothing. It checks `gh`, each workspace manager (available and reachable; one unreachable manager is an `[info]`, all of them a `[missing]`), a `launch <intent>` check for each intent no enabled manager can launch, the configuration, every agent home (the MCP registration, the hooks, the permission, the skills, and Orca's competing status hook), the review profile, the LaunchAgents, the store, the daemon and whether it runs the same version as the CLI, each of its jobs, the start-up reconcile, whether workflows are paused, each workflow, the `PATH` the login shell gives the daemon, and git access without prompts. Each problem comes with its fix on its own line. Piped, it prints one `[ok]`, `[info]` or `[missing]` line per check.
+`doctor` changes nothing. It checks `gh`, each workspace manager (available and reachable; one unreachable manager is an `[info]`, all of them a `[missing]`), a `launch <intent>` check for each intent no enabled manager can launch, the configuration, every agent home (the MCP registration, the hooks, the permission, the skills, and Orca's competing status hook), the review profile, the LaunchAgents, the store, the daemon and whether it runs the same version as the CLI, each of its jobs (a failure, a success overdue, a run past its timeout), the start-up reconcile, whether workflows are paused, each workflow, the `PATH` the login shell gives the daemon, and git access without prompts. Each problem comes with its fix on its own line. Piped, it prints one `[ok]`, `[info]` or `[missing]` line per check.
 
 | Variant | Shows |
 |---|---|
@@ -44,6 +44,21 @@ launchctl kickstart gui/$(id -u)/io.github.{{org}}.{{name}}   # macOS, after app
 ```
 
 The menu bar shows `{{app}} ?` until the daemon answers. When the store is the reason, `doctor` says so under the daemon error. If the LaunchAgent is missing or runs another command, `{{command}} app install` rewrites it.
+
+## A job is stuck
+
+The cockpit warns `sweep: running 9h0m0s, past its 15m0s timeout; goroutine dump in ...`, and `doctor` reports `job sweep: running for 9h, past its 15m timeout`. The run ignored its timeout and holds the job: nothing reruns it, and while the stuck run is the sweep acting on its plan, the cockpit's actions that take the loop lock wait behind it. The daemon reports a run five minutes past its timeout, when it writes the goroutine dump that the warning, `serve.err.log` and `doctor` name: keep it for the bug report, then restart the daemon.
+
+For a stuck daemon in general, or one that wrote no dump, take one by hand before restarting. Go prints every goroutine's stack to `serve.err.log` on `SIGQUIT` and exits, and the LaunchAgent starts it again:
+
+```sh
+launchctl print gui/$(id -u)/io.github.{{org}}.{{name}} | grep 'pid ='   # the daemon's pid
+kill -QUIT <pid>                                                          # the stacks go to serve.err.log
+```
+
+`launchctl kickstart -k gui/$(id -u)/io.github.{{org}}.{{name}}` restarts it without a dump.
+
+Under `{{command}} serve` in a terminal, the stacks print there and the daemon does not restart.
 
 ## The store needs attention
 
@@ -99,6 +114,7 @@ The state directory is `~/.local/state/{{name}}/` (or `$XDG_STATE_HOME/{{name}}/
 | File | Holds |
 |---|---|
 | `serve.out.log`, `serve.err.log` | the daemon's output under its LaunchAgent; a `held:` line means a cap stopped a round |
+| `goroutines-<job>-<time>.txt` | the goroutine dump of a job run stuck past its timeout, the last five of each job |
 | `app.out.log`, `app.err.log` | the menu bar's output |
 
 On Linux the daemon's output goes wherever your init system sends it (`journalctl --user -u {{name}}` for the systemd example).

@@ -3,13 +3,13 @@ package cli
 import (
 	"context"
 	"os"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/wloophq/wloop/internal/adapter/store/sqlite"
 	"github.com/wloophq/wloop/internal/adapter/store/sqlite/sqlitetest"
 	"github.com/wloophq/wloop/internal/core/automation"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/outbox"
 	"github.com/wloophq/wloop/internal/intent/builtin"
 )
@@ -41,7 +41,7 @@ func newWorkflowProposer(r *replay) *workflowProposer {
 
 func (p *workflowProposer) pass(ctx context.Context) error {
 	return p.r.untilQuiet(func() error {
-		_, _, err := p.eng.Sweep(ctx, &sync.Mutex{})
+		_, _, err := p.eng.Sweep(ctx, &lock.Mutex{})
 		return err
 	})
 }

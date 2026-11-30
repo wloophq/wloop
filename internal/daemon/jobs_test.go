@@ -187,11 +187,11 @@ func TestJobSkipIsLogged(t *testing.T) {
 	}
 }
 
-func TestJobStatusCarriesItsInterval(t *testing.T) {
+func TestJobStatusCarriesItsIntervalAndTimeout(t *testing.T) {
 	t.Parallel()
 	j := newJob("fast", 7*time.Minute, time.Second, func(context.Context) (string, string, error) { return "", "", nil })
-	if got := j.status().Every; got != 7*time.Minute {
-		t.Fatalf("Every = %s", got)
+	if st := j.status(); st.Every != 7*time.Minute || st.Timeout != time.Second {
+		t.Fatalf("Every = %s, Timeout = %s", st.Every, st.Timeout)
 	}
 }
 
