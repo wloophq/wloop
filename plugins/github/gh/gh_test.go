@@ -10,7 +10,7 @@ import (
 func TestExecReturnsWhenAGrandchildHoldsItsOutput(t *testing.T) {
 	t.Parallel()
 	bin := procgrouptest.Script(t)
-	procgrouptest.Returns(t, func() error {
+	procgrouptest.ReturnsByWaitDelay(t, func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), procgrouptest.Deadline)
 		defer cancel()
 		_, err := Exec{Bin: bin}.Run(ctx, "api", "user")

@@ -24,7 +24,7 @@ func (e Exec) run(ctx context.Context, dir string, args ...string) ([]byte, int,
 	cmd.Dir = dir
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
-	err := procgroup.Run(cmd)
+	err := procgroup.RunInGroup(cmd)
 	out := stdout.Bytes()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

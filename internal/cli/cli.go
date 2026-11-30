@@ -120,6 +120,9 @@ type Env struct {
 	WS *workspace.Set
 	// Sh runs the auxiliary commands of doctor, app install and clone.
 	Sh func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// Open runs the opener of a URL, which may leave the app it starts
+	// running; nil runs it through Sh.
+	Open func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// Stdout runs a command for its standard output alone.
 	Stdout func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// Clipboard puts text on the clipboard; nil uses the system's.
@@ -357,6 +360,7 @@ func NewEnv() *Env {
 		Git:              gitx.New(),
 		WS:               newSet(managers, Defaults().WorkspaceManagers),
 		Sh:               execSh,
+		Open:             execOpen,
 		Stdout:           execStdout,
 		LoadConfig:       func() (config.Config, error) { return config.Load(Defaults()) },
 		IntentRecheck:    intentRecheck,
@@ -646,6 +650,21 @@ func execSh(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd.Stderr = &out
 	err := procgroup.Run(cmd)
 	if err != nil {
+		return out.Bytes(), fmt.Errorf("%s: %s", name, strings.TrimSpace(firstNonEmpty(out.String(), err.Error())))
+	}
+	return out.Bytes(), nil
+}
+
+// execOpen runs an opener, which may start the app as its own child: what
+// the opener leaves is not stopped, and its output is let go once it exits.
+func execOpen(ctx context.Context, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := procgroup.RunInGroup(cmd); err != nil {
 		return out.Bytes(), fmt.Errorf("%s: %s", name, strings.TrimSpace(firstNonEmpty(out.String(), err.Error())))
 	}
 	return out.Bytes(), nil

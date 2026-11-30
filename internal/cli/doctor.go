@@ -537,7 +537,7 @@ func (e *Env) daemonHealthChecks(ctx context.Context, cfg config.Config, c *clie
 	now := e.Now()
 	for _, j := range h.Jobs {
 		switch interval := cmp.Or(j.Every, every[j.Name]); {
-		case j.Running && j.Timeout > 0 && now.Sub(j.LastRun) > j.Timeout:
+		case j.Running && j.Stuck:
 			out = append(out, e.stuckJob(j, now))
 		case j.LastErr != "":
 			out = append(out, check{markMissing, "job " + j.Name, j.LastErr, "see " + filepath.Join(e.StateDir, "serve.err.log")})
@@ -642,7 +642,7 @@ func notifierStart() string {
 // job cannot run again until the daemon restarts.
 func (e *Env) stuckJob(j api.JobStatus, now time.Time) check {
 	info := fmt.Sprintf("running for %s, past its %s timeout", shortAge(now.Sub(j.LastRun), false), roundDuration(j.Timeout))
-	fix := "see " + filepath.Join(e.StateDir, "serve.err.log") + ", which names a goroutine dump once the run is well past its timeout"
+	fix := "see " + filepath.Join(e.StateDir, "serve.err.log") + ", which says why the daemon wrote no goroutine dump, then " + restartHint()
 	if j.Dump != "" {
 		fix = "read " + j.Dump + ", then " + restartHint()
 	}

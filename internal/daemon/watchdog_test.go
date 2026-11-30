@@ -2,12 +2,14 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -60,12 +62,15 @@ func TestAJobStuckPastItsTimeoutIsLoggedOnceWithAGoroutineDump(t *testing.T) {
 		})
 		var d dumps
 		var log logLines
+		var warned warnLog
 		j.dump = d.dump
+		var changes atomic.Int32
+		j.onStatus = func() { changes.Add(1) }
 		start := time.Now()
 		var wg sync.WaitGroup
 		defer wg.Wait()
 		defer close(release)
-		wg.Go(func() { j.once(context.Background(), log.logf, func(string, string) {}) })
+		wg.Go(func() { j.once(context.Background(), log.logf, warned.warn) })
 
 		time.Sleep(timeout + stuckGrace - time.Second)
 		synctest.Wait()
@@ -81,13 +86,115 @@ func TestAJobStuckPastItsTimeoutIsLoggedOnceWithAGoroutineDump(t *testing.T) {
 		if len(got) != 1 || !strings.Contains(got[0], "/state/goroutines-sweep-0.txt") || !strings.Contains(got[0], "past its 15m0s timeout") {
 			t.Fatalf("logged %q, want one line naming the dump and the timeout", got)
 		}
-		if st := j.status(); !st.Running || st.Dump != "/state/goroutines-sweep-0.txt" {
-			t.Fatalf("status %+v, want running with the dump", st)
+		if st := j.status(); !st.Running || !st.Stuck || st.Dump != "/state/goroutines-sweep-0.txt" {
+			t.Fatalf("status %+v, want running and stuck with the dump", st)
+		}
+		if w := warned.get(); len(w) != 1 || w[0].name != "sweep" || !strings.Contains(w[0].text, "past its 15m0s timeout") {
+			t.Fatalf("warned %+v, want one warning of the stuck job", w)
+		}
+		if changes.Load() != 1 {
+			t.Fatalf("the status changed %d times, want once when the run was reported stuck", changes.Load())
 		}
 		time.Sleep(10 * time.Hour)
 		synctest.Wait()
 		if d.count() != 1 || len(log.get()) != 1 {
 			t.Fatalf("a run stuck for hours was dumped %d times and logged %q", d.count(), log.get())
+		}
+	})
+}
+
+type warning struct{ name, text string }
+
+type warnLog struct {
+	mu  sync.Mutex
+	all []warning
+}
+
+func (w *warnLog) warn(name, text string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.all = append(w.all, warning{name, text})
+}
+
+func (w *warnLog) get() []warning {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.all)
+}
+
+// jumpClock reads the wall clock ahead by jump, as after the machine slept:
+// Go's timers, and so a run's deadline, stopped meanwhile.
+type jumpClock struct {
+	mu   sync.Mutex
+	jump time.Duration
+}
+
+func (c *jumpClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.jump)
+}
+
+func (c *jumpClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+func TestARunSpanningASleepIsNotStuck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 15 * time.Minute
+		clock := &jumpClock{}
+		j := newJob("sweep", time.Hour, timeout, func(context.Context) (string, string, error) {
+			time.Sleep(time.Minute)
+			clock.mu.Lock()
+			clock.jump = time.Hour
+			clock.mu.Unlock()
+			time.Sleep(timeout - 2*time.Minute)
+			return "", "", nil
+		})
+		j.clock = clock
+		var d dumps
+		j.dump = d.dump
+		j.once(context.Background(), func(string, ...any) {}, func(string, string) {})
+		if d.count() != 0 {
+			t.Fatalf("a run within its timeout whose wall-clock age spans a sleep was dumped: %v", d.runs)
+		}
+	})
+}
+
+func TestAStuckRunThatFailsClearsItsWarning(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		j := newJob("t", time.Hour, time.Minute, func(context.Context) (string, string, error) {
+			time.Sleep(time.Minute + stuckGrace + time.Second)
+			return "", "", errors.New("boom")
+		})
+		var d dumps
+		var warned warnLog
+		j.dump = d.dump
+		j.once(context.Background(), func(string, ...any) {}, warned.warn)
+		w := warned.get()
+		if len(w) != 2 || w[0].text == "" || w[1] != (warning{"t", ""}) {
+			t.Fatalf("warned %+v, want the stuck warning then its clearing", w)
+		}
+		if st := j.status(); st.Running || st.Stuck {
+			t.Fatalf("status %+v after the run ended, want neither running nor stuck", st)
+		}
+	})
+}
+
+func TestARunWhoseDaemonStopsIsNotStuck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		j := newJob("t", time.Hour, time.Minute, func(context.Context) (string, string, error) {
+			cancel()
+			time.Sleep(time.Minute + stuckGrace + time.Second)
+			return "", "", nil
+		})
+		var d dumps
+		j.dump = d.dump
+		j.once(ctx, func(string, ...any) {}, func(string, string) {})
+		if d.count() != 0 {
+			t.Fatalf("a run whose daemon stopped was dumped at its own deadline: %v", d.runs)
 		}
 	})
 }
@@ -147,7 +254,7 @@ func TestWriteDumpWritesTheGoroutinesAndKeepsTheLastFew(t *testing.T) {
 		}
 		paths = append(paths, path)
 	}
-	if want := filepath.Join(dir, "goroutines-ingest-github-20261130T042456Z.txt"); paths[0] != want {
+	if want := filepath.Join(dir, "goroutines-ingest%3Agithub-20261130T042456Z.txt"); paths[0] != want {
 		t.Fatalf("first dump at %s, want %s", paths[0], want)
 	}
 	raw, err := os.ReadFile(paths[len(paths)-1])
@@ -157,15 +264,21 @@ func TestWriteDumpWritesTheGoroutinesAndKeepsTheLastFew(t *testing.T) {
 	if !strings.Contains(string(raw), "goroutine ") || !strings.Contains(string(raw), "TestWriteDumpWritesTheGoroutinesAndKeepsTheLastFew") {
 		t.Fatalf("the dump holds no full goroutine stacks:\n%.500s", raw)
 	}
-	other, err := writeDump(dir, "sweep", at)
-	if err != nil {
-		t.Fatal(err)
+	var others []string
+	for _, job := range []string{"sweep", "ingest-github", "ingest", "*", "[", "a b/c"} {
+		for i := range keptDumps {
+			other, err := writeDump(dir, job, at.Add(time.Duration(i)*time.Minute))
+			if err != nil {
+				t.Fatalf("%s: %v", job, err)
+			}
+			others = append(others, other)
+		}
 	}
 	left, err := filepath.Glob(filepath.Join(dir, "goroutines-*"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := append(slices.Clone(paths[2:]), other); !slices.Equal(left, slices.Sorted(slices.Values(want))) {
+	if want := append(slices.Clone(paths[2:]), others...); !slices.Equal(left, slices.Sorted(slices.Values(want))) {
 		t.Fatalf("left %v, want the last %d of the job and the other job's", left, keptDumps)
 	}
 }

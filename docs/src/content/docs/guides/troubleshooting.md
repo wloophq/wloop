@@ -47,9 +47,9 @@ The menu bar shows `{{app}} ?` until the daemon answers. When the store is the r
 
 ## A job is stuck
 
-`doctor` reports `job sweep: running for 9h, past its 15m timeout`. The run ignored its timeout and holds the job: nothing reruns it, and while the stuck run is the sweep acting on its plan, the cockpit's actions that take the loop lock wait behind it. Five minutes past the timeout the daemon logs the job once to `serve.err.log` and writes a goroutine dump, which `doctor` names: keep it for the bug report, then restart the daemon.
+The cockpit warns `sweep: running 9h0m0s, past its 15m0s timeout; goroutine dump in ...`, and `doctor` reports `job sweep: running for 9h, past its 15m timeout`. The run ignored its timeout and holds the job: nothing reruns it, and while the stuck run is the sweep acting on its plan, the cockpit's actions that take the loop lock wait behind it. The daemon reports a run five minutes past its timeout, when it writes the goroutine dump that the warning, `serve.err.log` and `doctor` name: keep it for the bug report, then restart the daemon.
 
-Before the dump exists, or for a stuck daemon in general, take one by hand before restarting. Go prints every goroutine's stack to `serve.err.log` on `SIGQUIT` and exits, and the LaunchAgent starts it again:
+For a stuck daemon in general, or one that wrote no dump, take one by hand before restarting. Go prints every goroutine's stack to `serve.err.log` on `SIGQUIT` and exits, and the LaunchAgent starts it again:
 
 ```sh
 launchctl print gui/$(id -u)/io.github.{{org}}.{{name}} | grep 'pid ='   # the daemon's pid

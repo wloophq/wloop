@@ -126,20 +126,20 @@ func TestDoctorReportsDaemon(t *testing.T) {
 		te.Socket = serveJSON(t, map[string]any{"GET /api/health": api.Health{
 			Version: "v9",
 			Jobs: []api.JobStatus{
-				{Name: "sweep", Timeout: 15 * time.Minute, Running: true, LastRun: testNow.Add(-9 * time.Hour), LastOK: testNow.Add(-10 * time.Hour), Dump: dump},
-				{Name: "brief", Timeout: 15 * time.Minute, Running: true, LastRun: testNow.Add(-20 * time.Minute), LastOK: testNow.Add(-20 * time.Minute)},
-				{Name: "slow", Timeout: 30 * time.Minute, Running: true, LastRun: testNow.Add(-10 * time.Minute), LastOK: testNow.Add(-10 * time.Minute)},
+				{Name: "sweep", Timeout: 15 * time.Minute, Running: true, Stuck: true, LastRun: testNow.Add(-9 * time.Hour), LastOK: testNow.Add(-10 * time.Hour), Dump: dump},
+				{Name: "brief", Timeout: 15 * time.Minute, Running: true, Stuck: true, LastRun: testNow.Add(-25 * time.Minute), LastOK: testNow.Add(-25 * time.Minute)},
+				{Name: "slept", Timeout: 15 * time.Minute, Running: true, LastRun: testNow.Add(-time.Hour), LastOK: testNow.Add(-time.Hour)},
 			},
 		}})
 		te.run("doctor")
 		out := te.out.String()
-		for _, want := range []string{"job sweep: running for 9h, past its 15m timeout", "read " + dump + ", then ", "job brief: running for 20m, past its 15m timeout", filepath.Join(te.StateDir, "serve.err.log")} {
+		for _, want := range []string{"job sweep: running for 9h, past its 15m timeout", "read " + dump + ", then ", "job brief: running for 25m, past its 15m timeout", filepath.Join(te.StateDir, "serve.err.log")} {
 			if !strings.Contains(out, want) {
 				t.Errorf("doctor misses %q:\n%s", want, out)
 			}
 		}
-		if strings.Contains(out, "job slow") || strings.Contains(out, "last success 10h") {
-			t.Errorf("doctor reports a run within its timeout, or the stuck run's age as a missed success:\n%s", out)
+		if strings.Contains(out, "job slept") || strings.Contains(out, "last success 10h") {
+			t.Errorf("doctor reports a run the daemon does not call stuck (its wall-clock age spans a sleep), or the stuck run's age as a missed success:\n%s", out)
 		}
 	})
 

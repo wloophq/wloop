@@ -503,6 +503,9 @@ type JobStatus struct {
 	LastOK  time.Time     `json:"last_ok"`
 	LastErr string        `json:"last_error"`
 	Running bool          `json:"running"`
+	// Stuck says the running run outlived its timeout by the watchdog's
+	// grace, measured on the run's own deadline.
+	Stuck bool `json:"stuck,omitempty"`
 	// Dump is the goroutine dump the daemon wrote while the current or last
 	// run was stuck past its timeout; "" for none.
 	Dump string `json:"dump,omitempty"`

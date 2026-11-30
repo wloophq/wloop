@@ -29,7 +29,7 @@ func TestJobEndNotesJobsOnly(t *testing.T) {
 	s := newServer(t)
 	log := withLog(t, s)
 	j := newJob("t", time.Hour, time.Minute, func(context.Context) (string, string, error) { return "ok", "", nil })
-	j.onEnd = s.jobEnded
+	j.onStatus = s.jobEnded
 	j.once(context.Background(), func(string, ...any) {}, s.jobDone)
 	c := noted(t, log, 0)
 	if c.Topics != port.TopicJobs || c.All || len(c.Units) != 0 || log.Gen() != 1 {
@@ -42,7 +42,7 @@ func TestFailedJobRunNotesJobsWithoutHoldingItsLock(t *testing.T) {
 	s := newServer(t)
 	log := withLog(t, s)
 	j := newJob("t", time.Hour, time.Minute, func(context.Context) (string, string, error) { return "", "", errors.New("boom") })
-	j.onEnd = s.jobEnded
+	j.onStatus = s.jobEnded
 	var seen string
 	log.Subscribe(func(port.Change) { seen = j.status().LastErr })
 	s.warnings.set("t", "stale")

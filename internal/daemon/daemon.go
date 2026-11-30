@@ -718,7 +718,7 @@ func (s *Server) reconcileTurns(ctx context.Context) {
 // startJobs starts every job's loop on wg once the start-up reconcile ends.
 func (s *Server) startJobs(ctx context.Context, wg *sync.WaitGroup) {
 	for _, j := range s.jobs {
-		j.onEnd = s.jobEnded
+		j.onStatus = s.jobEnded
 		j.dump = s.dumpGoroutines
 		wg.Go(func() {
 			select {

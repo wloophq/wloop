@@ -49,7 +49,7 @@ func (e Exec) RunIn(ctx context.Context, dir string, args ...string) ([]byte, er
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := procgroup.Run(cmd); err != nil {
+	if err := procgroup.RunInGroup(cmd); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			return stdout.Bytes(), fmt.Errorf("gh %s: %w", summarize(args), err)

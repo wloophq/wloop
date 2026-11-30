@@ -38,11 +38,14 @@ type job struct {
 	run     runFunc
 	// dump writes a goroutine dump of a run stuck past its timeout and
 	// returns its path; nil writes none.
-	dump  func(name string, at time.Time) (string, error)
-	kick  chan struct{}
-	onEnd func() // called after each finished run, holding no lock; nil is none
-	clock jobClock
-	wake  <-chan struct{}
+	dump func(name string, at time.Time) (string, error)
+	kick chan struct{}
+	// onStatus is called, holding no lock, when the status changes past what
+	// a run starting shows: after each finished run, and when the watchdog
+	// reports one stuck. nil is none.
+	onStatus func()
+	clock    jobClock
+	wake     <-chan struct{}
 	// stale says a wake finds nothing new since the last run; the wake is
 	// then dropped. nil runs every wake.
 	stale func() bool
@@ -127,10 +130,11 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 	j.st.Dump = ""
 	started := j.st.LastRun
 	j.mu.Unlock()
-	ended := make(chan struct{})
-	var watching sync.WaitGroup
-	watching.Go(func() { j.watch(started, ended, log) })
 	cctx, cancel := context.WithTimeout(ctx, j.timeout)
+	ended := make(chan struct{})
+	var stuck bool
+	var watching sync.WaitGroup
+	watching.Go(func() { stuck = j.watch(cctx, started, ended, log, warn) })
 	mctx, scope := meter.Start(cctx, meter.Job(j.name))
 	_, skipped, err := safeRun(mctx, j.run)
 	scope.End()
@@ -139,9 +143,13 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 	watching.Wait()
 	j.mu.Lock()
 	j.st.Running = false
+	j.st.Stuck = false
 	j.ended = j.clock.Now().Round(0)
 	if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
 		j.mu.Unlock()
+		if stuck {
+			warn(j.name, "")
+		}
 		return
 	}
 	if err != nil {
@@ -149,6 +157,9 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 		j.st.LastErr = err.Error()
 		j.mu.Unlock()
 		log("%s: %v", j.name, err)
+		if stuck {
+			warn(j.name, "")
+		}
 	} else {
 		j.failures = 0
 		j.st.LastErr = ""
@@ -159,8 +170,8 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 		}
 		warn(j.name, skipped)
 	}
-	if j.onEnd != nil {
-		j.onEnd()
+	if j.onStatus != nil {
+		j.onStatus()
 	}
 }
 
@@ -168,35 +179,45 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 // writes a goroutine dump: a run that honours its context ends well within it.
 const stuckGrace = 5 * time.Minute
 
-// watch logs, once, a run started at started that has not ended by its
-// timeout plus stuckGrace, with a goroutine dump that shows where it waits.
-func (j *job) watch(started time.Time, ended <-chan struct{}, log func(string, ...any)) {
-	at := started.Round(0).Add(j.timeout + stuckGrace)
-	for {
-		left := at.Sub(j.clock.Now().Round(0))
-		if left <= 0 {
-			break
-		}
-		select {
-		case <-ended:
-			return
-		case <-j.clock.After(min(left, waitSlice)):
-		}
+// watch reports, once, a run whose context passed its deadline and that has
+// not ended stuckGrace later: it logs and warns with a goroutine dump that
+// shows where the run waits, and marks the job stuck. Both waits are Go
+// timers, which stop while the machine sleeps, as the run's deadline does.
+// It returns whether it reported.
+func (j *job) watch(ctx context.Context, started time.Time, ended <-chan struct{}, log func(string, ...any), warn func(name, text string)) bool {
+	select {
+	case <-ended:
+		return false
+	case <-ctx.Done():
 	}
-	ran := j.clock.Now().Sub(started).Round(time.Second)
-	if j.dump == nil {
-		log("%s: running %s, past its %s timeout", j.name, ran, j.timeout)
-		return
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false
 	}
-	path, err := j.dump(j.name, j.clock.Now())
-	if err != nil {
-		log("%s: running %s, past its %s timeout; writing a goroutine dump: %v", j.name, ran, j.timeout, err)
-		return
+	select {
+	case <-ended:
+		return false
+	case <-j.clock.After(stuckGrace):
+	}
+	text := fmt.Sprintf("running %s, past its %s timeout", j.clock.Now().Sub(started).Round(time.Second), j.timeout)
+	if j.dump != nil {
+		if path, err := j.dump(j.name, j.clock.Now()); err != nil {
+			text += fmt.Sprintf("; writing a goroutine dump: %v", err)
+		} else {
+			text += "; goroutine dump in " + path
+			j.mu.Lock()
+			j.st.Dump = path
+			j.mu.Unlock()
+		}
 	}
 	j.mu.Lock()
-	j.st.Dump = path
+	j.st.Stuck = true
 	j.mu.Unlock()
-	log("%s: running %s, past its %s timeout; goroutine dump in %s", j.name, ran, j.timeout, path)
+	log("%s: %s", j.name, text)
+	warn(j.name, text)
+	if j.onStatus != nil {
+		j.onStatus()
+	}
+	return true
 }
 
 // phase runs f under a scope named name, nested in the scope of ctx.

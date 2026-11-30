@@ -45,7 +45,8 @@ func subcommand(args []string) string {
 	return "git"
 }
 
-// Exec runs Bin, the git Binary picks when empty.
+// Exec runs Bin, the git Binary picks when empty, with no terminal for git
+// or ssh to prompt on.
 type Exec struct{ Bin string }
 
 func (e Exec) Run(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
@@ -62,7 +63,7 @@ func (e Exec) Run(ctx context.Context, dir string, env []string, args ...string)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := procgroup.Run(cmd); err != nil {
+	if err := procgroup.RunWithoutTerminal(cmd); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
