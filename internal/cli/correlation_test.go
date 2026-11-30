@@ -15,6 +15,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/change"
 	"github.com/wloophq/wloop/internal/core/gates"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/port"
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/core/timeline"
@@ -134,7 +135,7 @@ func (r *correlationRig) happen(kind string) {
 func (r *correlationRig) settle(n int) {
 	r.t.Helper()
 	for range n {
-		if _, _, err := r.eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+		if _, _, err := r.eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 			r.t.Fatal(err)
 		}
 		r.steps.classify.wait()
@@ -334,7 +335,7 @@ func TestAStoredJudgmentProposesOnItsRetryAfterBothTasksWereSeenWithTheDayCapSpe
 	r := newCorrelationRig(t, sameAs(olderTask))
 	r.te.cfg.Classify.PerDay = 1
 	r.happen(task.EventCreated)
-	if _, _, err := r.eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+	if _, _, err := r.eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	r.steps.classify.wait()

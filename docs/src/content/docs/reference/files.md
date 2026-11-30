@@ -36,6 +36,7 @@ description: Where the configuration, the state, the logs and the installed piec
 | `omnibox/snapshots/` | each running omnibox call's read-model snapshot (`ask-*/`), removed when the call returns or, after a crash, when the daemon starts |
 | `worktrees/<repo>/<name>/` | the worktrees of the Claude Desktop workspaces, which {{name}} creates and removes |
 | `serve.out.log`, `serve.err.log` | the daemon's output under its LaunchAgent |
+| `goroutines-<job>-<time>.txt` | every goroutine's stack, written when a job's run is five minutes past its timeout (`<time>` in UTC, the last five of each job kept); `doctor` names the latest |
 | `app.out.log`, `app.err.log` | the menu bar's output |
 
 ## In each workspace

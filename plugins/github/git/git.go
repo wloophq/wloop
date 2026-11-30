@@ -3,19 +3,29 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os/exec"
 	"strings"
+
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
-// Exec runs git on the PATH.
-type Exec struct{}
+// Exec runs Bin, git on the PATH when empty.
+type Exec struct{ Bin string }
 
-func (Exec) run(ctx context.Context, dir string, args ...string) ([]byte, int, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+func (e Exec) run(ctx context.Context, dir string, args ...string) ([]byte, int, error) {
+	bin := e.Bin
+	if bin == "" {
+		bin = "git"
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	out, err := cmd.Output()
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	err := procgroup.Run(cmd)
+	out := stdout.Bytes()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return out, exit.ExitCode(), err

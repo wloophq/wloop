@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 	"slices"
-	"sync"
 	"testing"
 
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/meter"
 )
 
@@ -21,7 +21,7 @@ type meteredProposer struct {
 func (p *meteredProposer) pass(context.Context) error {
 	return p.r.untilQuiet(func() error {
 		ctx, s := meter.Start(meter.Trace(context.Background()), "sweep")
-		_, _, err := p.eng.Sweep(ctx, &sync.Mutex{})
+		_, _, err := p.eng.Sweep(ctx, &lock.Mutex{})
 		p.sweeps = append(p.sweeps, s.End())
 		for _, x := range s.Samples() {
 			if x.Res == meter.SQL {

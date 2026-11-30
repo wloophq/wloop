@@ -24,6 +24,7 @@ import (
 	"github.com/wloophq/wloop/internal/readmodel"
 	"github.com/wloophq/wloop/internal/readmodel/prrow"
 	"github.com/wloophq/wloop/pkg/plugin"
+	"github.com/wloophq/wloop/pkg/procgroup"
 
 	"github.com/wloophq/wloop/internal/adapter/store/inventory"
 	"github.com/wloophq/wloop/internal/api"
@@ -629,7 +630,11 @@ func unknownManager(name string, all map[string]ManagerEntry) error {
 func managerNames(all map[string]ManagerEntry) []string { return slices.Sorted(maps.Keys(all)) }
 
 func execStdout(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).Output()
+	cmd := exec.CommandContext(ctx, name, args...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err := procgroup.Run(cmd)
+	return out.Bytes(), err
 }
 
 func execSh(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -639,7 +644,7 @@ func execSh(ctx context.Context, name string, args ...string) ([]byte, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	err := cmd.Run()
+	err := procgroup.Run(cmd)
 	if err != nil {
 		return out.Bytes(), fmt.Errorf("%s: %s", name, strings.TrimSpace(firstNonEmpty(out.String(), err.Error())))
 	}

@@ -22,6 +22,8 @@ Every command that reads or writes {{name}}'s state goes through the daemon. Wit
 
 When the GitHub rate limit falls below `plugins.github.rate_limit_fraction` (half) of the hour's budget, the fast job waits for the reset and the cockpit shows "slow sync". A failing job is logged to `serve.err.log`, shown in the cockpit and reported by `doctor`.
 
+Each run has a timeout (15 minutes for the sweep and the brief, 10 for the fast job, 30 for the slow one), and every child process it starts leads its own process group, stopped whole when the run's context ends. A sweep waiting for the loop lock gives up at its timeout. A run that ignores its timeout keeps its job from running again: `doctor` reports a job running past its timeout, and five minutes past it the daemon logs the job once to `serve.err.log` and writes every goroutine's stack to `goroutines-<job>-<time>.txt` in the state directory, keeping the last five of each job. Only a restart ends such a run; see [Troubleshooting](/guides/troubleshooting/#a-job-is-stuck).
+
 Sweep now in the menu bar asks the daemon for one sweep now; `{{command}} plan` prints what a sweep would do.
 
 ## Scope

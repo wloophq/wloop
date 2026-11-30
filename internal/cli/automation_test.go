@@ -23,6 +23,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/change"
 	"github.com/wloophq/wloop/internal/core/gates"
 	"github.com/wloophq/wloop/internal/core/gates/gatestest"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/port"
 	"github.com/wloophq/wloop/internal/core/workspaces"
 	wt "github.com/wloophq/wloop/internal/core/workspaces/workspacestest"
@@ -158,7 +159,7 @@ func TestOneStateLoadPerSweep(t *testing.T) {
 		},
 		Units: r.units, Steps: r.s, Ledger: automationtest.NewLedger(), Clock: clockFunc(r.te.Env.Now), State: r.s.states(),
 	}
-	if _, _, err := eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	if counted.loads != 1 || counted.saves != 1 {
@@ -191,7 +192,7 @@ func TestPendingRunsKeepTheGateMeterScope(t *testing.T) {
 	reg := meter.NewRegistry(nil)
 	ctx := meter.WithRegistry(context.Background(), reg)
 	jctx, job := meter.Start(ctx, meter.Job("sweep"))
-	if _, _, err := eng.Sweep(jctx, &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(jctx, &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	job.End()
@@ -207,7 +208,7 @@ func TestPendingRunsKeepTheGateMeterScope(t *testing.T) {
 		t.Fatalf("ran %v", steps.Ran())
 	}
 	units.Set(u, "session.fingerprint", "t1:b")
-	if _, _, err := eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	items, err := ledger.Items(ctx, automation.Filter{Decisions: []workflow.Decision{workflow.DecisionPending}})
@@ -369,7 +370,7 @@ func TestASweepThroughNewEngineListsEveryProvider(t *testing.T) {
 	eng.Workflows = func() []workflow.Workflow {
 		return []workflow.Workflow{everyUnit(unit.GitHub, "pr"), everyUnit(unit.Session, "session"), everyUnit(unit.Workspace, "workspace")}
 	}
-	if _, _, err := eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	items, err := eng.Ledger.Items(context.Background(), automation.Filter{})
@@ -396,7 +397,7 @@ func TestThePlanEngineKeepsItsOwnSeen(t *testing.T) {
 	}
 	w := func() []workflow.Workflow { return []workflow.Workflow{everyUnit(unit.Workspace, "workspace")} }
 	eng.Workflows, plan.Workflows = w, w
-	if _, _, err := eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	seen := eng.Seen()
@@ -510,7 +511,7 @@ func appliedEngine(t *testing.T, step workflow.Step, pub port.Publisher) (*testE
 
 func ranOnce(t *testing.T, db *sqlite.DB, eng *automation.Engine) {
 	t.Helper()
-	if _, _, err := eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	evs, err := db.Events().Since(context.Background(), 0, []string{workflow.KindStepRan})

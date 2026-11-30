@@ -120,6 +120,29 @@ func TestDoctorReportsDaemon(t *testing.T) {
 		}
 	})
 
+	t.Run("running a job past its timeout", func(t *testing.T) {
+		te := newTestEnv(t, &fake.Manager{})
+		dump := filepath.Join(te.StateDir, "goroutines-sweep-20261130T042456Z.txt")
+		te.Socket = serveJSON(t, map[string]any{"GET /api/health": api.Health{
+			Version: "v9",
+			Jobs: []api.JobStatus{
+				{Name: "sweep", Timeout: 15 * time.Minute, Running: true, LastRun: testNow.Add(-9 * time.Hour), LastOK: testNow.Add(-10 * time.Hour), Dump: dump},
+				{Name: "brief", Timeout: 15 * time.Minute, Running: true, LastRun: testNow.Add(-20 * time.Minute), LastOK: testNow.Add(-20 * time.Minute)},
+				{Name: "slow", Timeout: 30 * time.Minute, Running: true, LastRun: testNow.Add(-10 * time.Minute), LastOK: testNow.Add(-10 * time.Minute)},
+			},
+		}})
+		te.run("doctor")
+		out := te.out.String()
+		for _, want := range []string{"job sweep: running for 9h, past its 15m timeout", "read " + dump + ", then ", "job brief: running for 20m, past its 15m timeout", filepath.Join(te.StateDir, "serve.err.log")} {
+			if !strings.Contains(out, want) {
+				t.Errorf("doctor misses %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "job slow") || strings.Contains(out, "last success 10h") {
+			t.Errorf("doctor reports a run within its timeout, or the stuck run's age as a missed success:\n%s", out)
+		}
+	})
+
 	t.Run("not answering", func(t *testing.T) {
 		for _, tc := range []struct{ os, hint string }{{"darwin", "launchctl kickstart -k gui/"}, {"linux", "restart " + brand.Command + " serve"}} {
 			te := newTestEnv(t, &fake.Manager{})

@@ -46,12 +46,12 @@ import (
 	intentload "github.com/wloophq/wloop/internal/intent"
 	"github.com/wloophq/wloop/internal/intent/builtin"
 	"github.com/wloophq/wloop/internal/meter"
-	"github.com/wloophq/wloop/internal/procgroup"
 	"github.com/wloophq/wloop/internal/profile"
 	"github.com/wloophq/wloop/internal/readmodel"
 	"github.com/wloophq/wloop/internal/transport/mcp"
 	"github.com/wloophq/wloop/internal/turn"
 	"github.com/wloophq/wloop/internal/workspace"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 var configRetry = time.Minute

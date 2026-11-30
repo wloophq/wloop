@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/change"
 	"github.com/wloophq/wloop/internal/core/port"
 	"github.com/wloophq/wloop/internal/domain/unit"
@@ -54,8 +55,10 @@ type fakeSweeper struct {
 	seen   port.Generation
 }
 
-func (f *fakeSweeper) Sweep(ctx context.Context, loop sync.Locker) (string, string, error) {
-	loop.Lock()
+func (f *fakeSweeper) Sweep(ctx context.Context, loop automation.Locker) (string, string, error) {
+	if err := loop.LockContext(ctx); err != nil {
+		return "", "", err
+	}
 	defer loop.Unlock()
 	n := f.runs.Add(1)
 	if f.during != nil {

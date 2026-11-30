@@ -24,6 +24,7 @@ import (
 	wsdomain "github.com/wloophq/wloop/internal/domain/workspace"
 	"github.com/wloophq/wloop/internal/gitx"
 	"github.com/wloophq/wloop/internal/workspace"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 type Runner interface {
@@ -48,7 +49,7 @@ func (e Exec) Run(ctx context.Context, args ...string) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err := procgroup.Run(cmd)
 	if err != nil && stdout.Len() == 0 {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {

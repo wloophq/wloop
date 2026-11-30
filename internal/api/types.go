@@ -498,10 +498,14 @@ type GitAccessRecord struct {
 type JobStatus struct {
 	Name    string        `json:"name"`
 	Every   time.Duration `json:"every"`
+	Timeout time.Duration `json:"timeout"`
 	LastRun time.Time     `json:"last_run"`
 	LastOK  time.Time     `json:"last_ok"`
 	LastErr string        `json:"last_error"`
 	Running bool          `json:"running"`
+	// Dump is the goroutine dump the daemon wrote while the current or last
+	// run was stuck past its timeout; "" for none.
+	Dump string `json:"dump,omitempty"`
 }
 
 // MeterStat is the metered cost of one resource, or of one operation of it

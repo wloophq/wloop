@@ -3,12 +3,12 @@ package cli
 import (
 	"context"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/automation/automationtest"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
 	"github.com/wloophq/wloop/internal/domain/workflow"
@@ -55,7 +55,7 @@ func TestTaskCheckOnSetsACheckDateWhenNoSourceGivesOne(t *testing.T) {
 	ed := engineDeps{DB: r.db, SessionFacts: noUnits{}, WorkspaceFacts: noUnits{}}
 	r.te.wireSubjects(&serveWiring{DB: r.db, Cfg: r.te.cfg, Engine: &ed})
 	eng := r.te.newEngine(ed)
-	if _, _, err := eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 	for id, set := range map[task.ID]bool{"t-ana": true, "t-mine": false} {

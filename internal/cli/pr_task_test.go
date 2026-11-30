@@ -9,6 +9,7 @@ import (
 
 	"github.com/wloophq/wloop/internal/adapter/store/sqlite/sqlitetest"
 	"github.com/wloophq/wloop/internal/core/automation"
+	"github.com/wloophq/wloop/internal/core/lock"
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
@@ -80,7 +81,7 @@ func (p *prTaskRig) pass(t *testing.T) {
 	t.Helper()
 	for range 5 {
 		before := p.state(t)
-		if _, _, err := p.eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+		if _, _, err := p.eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 			t.Fatal(err)
 		}
 		if p.state(t) == before {

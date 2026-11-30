@@ -36,10 +36,13 @@ type job struct {
 	every   time.Duration // the period, or the watchdog's for a job that wakes on change
 	timeout time.Duration
 	run     runFunc
-	kick    chan struct{}
-	onEnd   func() // called after each finished run, holding no lock; nil is none
-	clock   jobClock
-	wake    <-chan struct{}
+	// dump writes a goroutine dump of a run stuck past its timeout and
+	// returns its path; nil writes none.
+	dump  func(name string, at time.Time) (string, error)
+	kick  chan struct{}
+	onEnd func() // called after each finished run, holding no lock; nil is none
+	clock jobClock
+	wake  <-chan struct{}
 	// stale says a wake finds nothing new since the last run; the wake is
 	// then dropped. nil runs every wake.
 	stale func() bool
@@ -62,7 +65,7 @@ type job struct {
 
 func newJob(name string, every, timeout time.Duration, run runFunc) *job {
 	return &job{name: name, every: every, timeout: timeout, run: run, kick: make(chan struct{}, 1), reset: make(chan struct{}, 1),
-		clock: wallClock{}, st: api.JobStatus{Name: name, Every: every}}
+		clock: wallClock{}, st: api.JobStatus{Name: name, Every: every, Timeout: timeout}}
 }
 
 // wakeOn starts a run on every receive from c, as trigger does, unless
@@ -121,12 +124,19 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 	}
 	j.st.Running = true
 	j.st.LastRun = j.clock.Now()
+	j.st.Dump = ""
+	started := j.st.LastRun
 	j.mu.Unlock()
+	ended := make(chan struct{})
+	var watching sync.WaitGroup
+	watching.Go(func() { j.watch(started, ended, log) })
 	cctx, cancel := context.WithTimeout(ctx, j.timeout)
 	mctx, scope := meter.Start(cctx, meter.Job(j.name))
 	_, skipped, err := safeRun(mctx, j.run)
 	scope.End()
 	cancel()
+	close(ended)
+	watching.Wait()
 	j.mu.Lock()
 	j.st.Running = false
 	j.ended = j.clock.Now().Round(0)
@@ -152,6 +162,41 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 	if j.onEnd != nil {
 		j.onEnd()
 	}
+}
+
+// stuckGrace is how far past its timeout a run goes before the watchdog
+// writes a goroutine dump: a run that honours its context ends well within it.
+const stuckGrace = 5 * time.Minute
+
+// watch logs, once, a run started at started that has not ended by its
+// timeout plus stuckGrace, with a goroutine dump that shows where it waits.
+func (j *job) watch(started time.Time, ended <-chan struct{}, log func(string, ...any)) {
+	at := started.Round(0).Add(j.timeout + stuckGrace)
+	for {
+		left := at.Sub(j.clock.Now().Round(0))
+		if left <= 0 {
+			break
+		}
+		select {
+		case <-ended:
+			return
+		case <-j.clock.After(min(left, waitSlice)):
+		}
+	}
+	ran := j.clock.Now().Sub(started).Round(time.Second)
+	if j.dump == nil {
+		log("%s: running %s, past its %s timeout", j.name, ran, j.timeout)
+		return
+	}
+	path, err := j.dump(j.name, j.clock.Now())
+	if err != nil {
+		log("%s: running %s, past its %s timeout; writing a goroutine dump: %v", j.name, ran, j.timeout, err)
+		return
+	}
+	j.mu.Lock()
+	j.st.Dump = path
+	j.mu.Unlock()
+	log("%s: running %s, past its %s timeout; goroutine dump in %s", j.name, ran, j.timeout, path)
 }
 
 // phase runs f under a scope named name, nested in the scope of ctx.

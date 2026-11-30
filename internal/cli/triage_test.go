@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/gates"
 	coreitems "github.com/wloophq/wloop/internal/core/items"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/outbox"
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/core/turns"
@@ -86,7 +86,7 @@ func (r *triageRig) verb(t *testing.T, id task.ID, verb string, args map[string]
 func (r *triageRig) sweep(t *testing.T) {
 	t.Helper()
 	for range 2 {
-		if _, _, err := r.eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+		if _, _, err := r.eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -209,7 +209,7 @@ func TestStartOpeningAPROpensReviewTheDiff(t *testing.T) {
 	sweep := func() {
 		t.Helper()
 		for range 2 {
-			if _, _, err := eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+			if _, _, err := eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/wloophq/wloop/internal/core/lock"
@@ -46,7 +45,7 @@ func (t *tally) add(r result) {
 // longer hold, notes the
 // refusals, runs the run items and the due pending ones, withdraws the
 // drafts the workflows no longer call for, and settles.
-func (e *Engine) Sweep(ctx context.Context, loop sync.Locker) (summary, skipped string, err error) {
+func (e *Engine) Sweep(ctx context.Context, loop Locker) (summary, skipped string, err error) {
 	if e.Reachable != nil {
 		if err := e.Reachable(ctx); err != nil {
 			return "", "the workspace manager is unreachable: " + err.Error(), nil
@@ -101,7 +100,9 @@ func (e *Engine) Sweep(ctx context.Context, loop sync.Locker) (summary, skipped 
 		return "", "", err
 	}
 
-	loop.Lock()
+	if err := loop.LockContext(ctx); err != nil {
+		return "", "", fmt.Errorf("waiting for the loop lock: %w", err)
+	}
 	defer loop.Unlock()
 	ctx = lock.WithHeld(ctx)
 	pause, err := e.pause(ctx)
