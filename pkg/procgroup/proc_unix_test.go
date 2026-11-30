@@ -264,7 +264,7 @@ func TestRunInGroupReturnsWhenAGrandchildHoldsItsOutputPastTheContext(t *testing
 
 func TestRunWithoutTerminalLeadsASessionWithNoTerminal(t *testing.T) {
 	fresh(t)
-	cmd := exec.Command("/bin/sh", "-c", `ps -o pgid= -p $$; echo $$; if : </dev/tty; then echo tty; else echo none; fi`)
+	cmd := exec.Command("/bin/sh", "-c", `ps -o pgid= -p $$; echo $$; if ( : </dev/tty ) 2>/dev/null; then echo tty; else echo none; fi`)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := RunWithoutTerminal(cmd); err != nil {
