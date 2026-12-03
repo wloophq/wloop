@@ -372,7 +372,7 @@ func TestAProtocolWithoutPromptsSendsAnEmptyOne(t *testing.T) {
 }
 
 func TestMCPHeadersNameTheSessionsHandle(t *testing.T) {
-	for want, env := range map[string]func(string) string{`{"X-Loop-Session":"term_1"}`: inTerm, `{}`: envOf(nil)} {
+	for want, env := range map[string]func(string) string{`{"X-Loop-Manager":"term","X-Loop-Session":"term_1"}`: inTerm, `{}`: envOf(nil)} {
 		var out bytes.Buffer
 		if code := MCPHeaders(env, &out, ports); code != 0 || strings.TrimSpace(out.String()) != want {
 			t.Errorf("exit %d, headers %s, want %s", code, out.String(), want)
