@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,14 +47,20 @@ type Turns interface {
 	// SessionOfHandle is the loop's session of a process handle; ok is false
 	// for one no session took.
 	SessionOfHandle(ctx context.Context, handle string) (string, bool, error)
+	// Resolve is the session of the manager's handle, a process no session
+	// took becoming one of its own.
+	Resolve(ctx context.Context, manager, handle string) (string, error)
 }
 
 // Server is the MCP endpoint. Its session ids live in memory only: after a
 // restart a client's old id gets 404 and the client initializes again.
 type Server struct {
-	Turns   Turns
-	Port    int
-	Version string
+	Turns Turns
+	// Managers are the enabled workspace managers: a tool call from a handle
+	// no session took, naming one of them, makes the process a session.
+	Managers []string
+	Port     int
+	Version  string
 	// Log notes each initialize; nil logs nothing.
 	Log func(format string, args ...any)
 	// Plugins are the tools the plugins' manifests declare.
@@ -190,7 +197,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if req.Method == "tools/list" {
 			resp.Result = map[string]any{"tools": s.listTools()}
 		} else {
-			resp.Result, resp.Error = s.callTool(r.Context(), handle, req.Params)
+			resp.Result, resp.Error = s.callTool(r.Context(), handle, r.Header.Get(api.ManagerHeader), req.Params)
 		}
 	default:
 		resp.Error = &rpcError{codeMethodNotFound, "method not found: " + req.Method}
@@ -305,22 +312,25 @@ func (s *Server) listTools() []tool {
 	return out
 }
 
-// session is the loop's session of the request's process handle, "" for none.
-func (s *Server) session(ctx context.Context, handle string) (string, error) {
+// session is the loop's session of the request's process handle, "" for none; a handle no session took
+// becomes a session when an enabled manager gave it out.
+func (s *Server) session(ctx context.Context, handle, manager string) (string, error) {
 	if handle == "" || s.Turns == nil {
 		return "", nil
 	}
 	id, ok, err := s.Turns.SessionOfHandle(ctx, handle)
-	if err != nil {
+	switch {
+	case err != nil:
 		return "", err
+	case ok:
+		return id, nil
+	case manager != "" && slices.Contains(s.Managers, manager):
+		return s.Turns.Resolve(ctx, manager, handle)
 	}
-	if !ok {
-		return "", api.ErrUnknownSession
-	}
-	return id, nil
+	return "", api.ErrUnknownSession
 }
 
-func (s *Server) callTool(ctx context.Context, handle string, params json.RawMessage) (any, *rpcError) {
+func (s *Server) callTool(ctx context.Context, handle, manager string, params json.RawMessage) (any, *rpcError) {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
@@ -337,7 +347,7 @@ func (s *Server) callTool(ctx context.Context, handle string, params json.RawMes
 		if r.needsHandle && handle == "" {
 			return s.answer(ctx, p.Name, "refused", fields{"Error": api.ErrSessionHandle.Error()}, true), nil
 		}
-		session, err := s.session(ctx, handle)
+		session, err := s.session(ctx, handle, manager)
 		if err != nil && (r.needsHandle || !errors.Is(err, api.ErrUnknownSession)) {
 			return s.answer(ctx, p.Name, "refused", fields{"Error": err.Error()}, true), nil
 		}

@@ -36,6 +36,10 @@ func (f *fakeTurns) SessionOfHandle(_ context.Context, handle string) (string, b
 	return handle, true, nil
 }
 
+func (f *fakeTurns) Resolve(_ context.Context, _, handle string) (string, error) {
+	return handle, nil
+}
+
 func (f *fakeTurns) RecordTurnEnd(_ context.Context, r turns.RecordRequest) (turns.Recorded, error) {
 	f.recorded++
 	f.last = r

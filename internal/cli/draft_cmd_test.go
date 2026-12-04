@@ -32,6 +32,7 @@ func (draftSessions) RecordTurnEnd(context.Context, turns.RecordRequest) (turns.
 func (draftSessions) SessionOfHandle(_ context.Context, h string) (string, bool, error) {
 	return h, true, nil
 }
+func (draftSessions) Resolve(_ context.Context, _, h string) (string, error) { return h, nil }
 
 // draftPorts are one fake outbox behind the daemon's agent route over a Unix socket, and another, seeded
 // the same, behind the MCP draft tools.
