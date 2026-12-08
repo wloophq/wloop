@@ -250,7 +250,7 @@ func (m mcpEndpoint) wire(d daemon.Deps, cfg config.Config) daemon.Deps {
 	if texts == nil {
 		texts = bundledToolTexts
 	}
-	srv := &mcp.Server{Port: d.MCPPort, Version: Version, Log: m.log, Key: m.key, Texts: texts, Bundled: bundledToolTexts}
+	srv := &mcp.Server{Port: d.MCPPort, Version: Version, Log: m.log, Key: m.key, Texts: texts, Bundled: bundledToolTexts, Managers: d.ManagerNames}
 	d.ReadText = srv.ReadText
 	if d.Turns != nil {
 		srv.Turns = d.Turns

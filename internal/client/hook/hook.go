@@ -182,14 +182,14 @@ func Prompt(ctx context.Context, env func(string) string, in io.Reader, errw io.
 }
 
 // MCPHeaders writes the headers the agent sends the loop's MCP server: the
-// session's handle, from whichever manager set one. Claude Desktop leaves
-// variables in a registration's headers unexpanded, and runs this helper in
-// the session's environment. The daemon refuses a handle no session of the
-// loop took, so an unclaimed one is sent too.
+// session's handle, from whichever manager set one, and that manager. Claude
+// Desktop leaves variables in a registration's headers unexpanded, and runs
+// this helper in the session's environment. An unclaimed handle is sent too:
+// a tool call from it makes the process a session of the loop.
 func MCPHeaders(env func(string) string, out io.Writer, h harness.Set) int {
 	headers := map[string]string{}
-	if handle := h.Handle(env); handle != "" {
-		headers[api.SessionHeader] = handle
+	if manager, handle := h.HandleOf(env); handle != "" {
+		headers[api.SessionHeader], headers[api.ManagerHeader] = handle, manager
 	}
 	_ = json.NewEncoder(out).Encode(headers)
 	return 0

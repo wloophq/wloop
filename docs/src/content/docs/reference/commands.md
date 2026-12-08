@@ -1226,7 +1226,7 @@ The agent hooks install writes.
 {{command}} hook mcp-headers
 ```
 
-The agent's hooks, which install writes into each agent home; they read the payload on standard input and never block by failing. prompt records when you type, which closing a session reads. mcp-headers prints the session's handle as the header of {{name}}'s MCP server; the MCP registration runs it.
+The agent's hooks, which install writes into each agent home; they read the payload on standard input and never block by failing. prompt records when you type, which closing a session reads. mcp-headers prints the session's handle and its manager as the headers of {{name}}'s MCP server; the MCP registration runs it.
 
 | Flag | Description |
 | --- | --- |

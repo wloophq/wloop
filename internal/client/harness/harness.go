@@ -79,12 +79,18 @@ func (s Set) Manager(getenv func(string) string) (string, SessionEnv) {
 // Handle is the handle the environment sets, the first by sorted manager
 // name, claimed or not; "" when no manager sets one.
 func (s Set) Handle(getenv func(string) string) string {
+	_, h := s.HandleOf(getenv)
+	return h
+}
+
+// HandleOf is Handle with the name of the manager that gave it out.
+func (s Set) HandleOf(getenv func(string) string) (manager, handle string) {
 	for _, name := range slices.Sorted(maps.Keys(s.SessionEnvs)) {
 		if h := s.SessionEnvs[name].Handle(getenv); h != "" {
-			return h
+			return name, h
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // For is kind's protocol; "" is DefaultAgent's.

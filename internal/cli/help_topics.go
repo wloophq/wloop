@@ -621,7 +621,7 @@ func helpGroups(manager string) []helpGroup {
 				Usage:   []string{"hook session-start [--agent <name>]", "hook stop [--agent <name>]", "hook prompt [--agent <name>]", "hook mcp-headers"},
 				About: "The agent's hooks, which install writes into each agent home; they read the payload on standard input and never block by failing. " +
 					"prompt records when you type, which closing a session reads. " +
-					"mcp-headers prints the session's handle as the header of " + name + "'s MCP server; the MCP registration runs it.",
+					"mcp-headers prints the session's handle and its manager as the headers of " + name + "'s MCP server; the MCP registration runs it.",
 				Flags:    []helpFlag{{"--agent <name>", "The agent whose hook this is"}},
 				Examples: []string{"hook stop < payload.json"},
 				Docs:     "concepts/turns",
