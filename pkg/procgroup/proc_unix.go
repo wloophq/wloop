@@ -34,6 +34,23 @@ func Run(cmd *exec.Cmd) error {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
+	return run(cmd)
+}
+
+// RunWithoutTerminal runs cmd as Run does, as the leader of a session of its
+// own, which has no controlling terminal: a child that would prompt on the
+// caller's terminal, such as git or ssh asking for a credential, fails at
+// once instead of stopping in a background group until its context ends.
+func RunWithoutTerminal(cmd *exec.Cmd) error {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setsid = true
+	return run(cmd)
+}
+
+// run runs cmd, set to lead its own process group.
+func run(cmd *exec.Cmd) error {
 	cmd.WaitDelay = grace
 	var cancelled atomic.Pointer[time.Time]
 	if cmd.Cancel != nil {
@@ -50,7 +67,7 @@ func Run(cmd *exec.Cmd) error {
 	pgid := cmd.Process.Pid
 	add(pgid, started)
 	defer remove(pgid)
-	err := cmd.Wait()
+	err := exited(cmd, cmd.Wait())
 	deadline := time.Now().Add(grace)
 	if at := cancelled.Load(); at != nil {
 		deadline = at.Add(grace)
@@ -65,6 +82,18 @@ func Run(cmd *exec.Cmd) error {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return err
+}
+
+// RunInGroup runs cmd in the caller's own process group: for a process whose
+// group its parent lists and kills, such as a plugin under its host, where a
+// group of the child's own would outlive that kill; and for a child that may
+// leave a process the caller must not stop, such as an opener starting the
+// app it opens. Cancelling cmd's context kills
+// the child alone; Wait returns at most the grace later even when a
+// grandchild holds the child's output.
+func RunInGroup(cmd *exec.Cmd) error {
+	cmd.WaitDelay = grace
+	return exited(cmd, cmd.Run())
 }
 
 // Prepare sets cmd to start as the leader of its own process group, for a

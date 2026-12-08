@@ -31,6 +31,7 @@ import (
 	wsdomain "github.com/wloophq/wloop/internal/domain/workspace"
 	"github.com/wloophq/wloop/internal/workspace"
 	wsorca "github.com/wloophq/wloop/internal/workspace/orca"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 const (
@@ -93,7 +94,7 @@ func try(dir, name string, args ...string) ([]byte, error) {
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.Run(cmd); err != nil {
 		return stdout.Bytes(), fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil

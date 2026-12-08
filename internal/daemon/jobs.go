@@ -36,10 +36,16 @@ type job struct {
 	every   time.Duration // the period, or the watchdog's for a job that wakes on change
 	timeout time.Duration
 	run     runFunc
-	kick    chan struct{}
-	onEnd   func() // called after each finished run, holding no lock; nil is none
-	clock   jobClock
-	wake    <-chan struct{}
+	// dump writes a goroutine dump of a run stuck past its timeout and
+	// returns its path; nil writes none.
+	dump func(name string, at time.Time) (string, error)
+	kick chan struct{}
+	// onStatus is called, holding no lock, when the status changes past what
+	// a run starting shows: after each finished run, and when the watchdog
+	// reports one stuck. nil is none.
+	onStatus func()
+	clock    jobClock
+	wake     <-chan struct{}
 	// stale says a wake finds nothing new since the last run; the wake is
 	// then dropped. nil runs every wake.
 	stale func() bool
@@ -62,7 +68,7 @@ type job struct {
 
 func newJob(name string, every, timeout time.Duration, run runFunc) *job {
 	return &job{name: name, every: every, timeout: timeout, run: run, kick: make(chan struct{}, 1), reset: make(chan struct{}, 1),
-		clock: wallClock{}, st: api.JobStatus{Name: name, Every: every}}
+		clock: wallClock{}, st: api.JobStatus{Name: name, Every: every, Timeout: timeout}}
 }
 
 // wakeOn starts a run on every receive from c, as trigger does, unless
@@ -121,17 +127,29 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 	}
 	j.st.Running = true
 	j.st.LastRun = j.clock.Now()
+	j.st.Dump = ""
+	started := j.st.LastRun
 	j.mu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, j.timeout)
+	ended := make(chan struct{})
+	var stuck bool
+	var watching sync.WaitGroup
+	watching.Go(func() { stuck = j.watch(cctx, started, ended, log, warn) })
 	mctx, scope := meter.Start(cctx, meter.Job(j.name))
 	_, skipped, err := safeRun(mctx, j.run)
 	scope.End()
 	cancel()
+	close(ended)
+	watching.Wait()
 	j.mu.Lock()
 	j.st.Running = false
+	j.st.Stuck = false
 	j.ended = j.clock.Now().Round(0)
 	if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
 		j.mu.Unlock()
+		if stuck {
+			warn(j.name, "")
+		}
 		return
 	}
 	if err != nil {
@@ -139,6 +157,9 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 		j.st.LastErr = err.Error()
 		j.mu.Unlock()
 		log("%s: %v", j.name, err)
+		if stuck {
+			warn(j.name, "")
+		}
 	} else {
 		j.failures = 0
 		j.st.LastErr = ""
@@ -149,9 +170,54 @@ func (j *job) once(ctx context.Context, log func(string, ...any), warn func(name
 		}
 		warn(j.name, skipped)
 	}
-	if j.onEnd != nil {
-		j.onEnd()
+	if j.onStatus != nil {
+		j.onStatus()
 	}
+}
+
+// stuckGrace is how far past its timeout a run goes before the watchdog
+// writes a goroutine dump: a run that honours its context ends well within it.
+const stuckGrace = 5 * time.Minute
+
+// watch reports, once, a run whose context passed its deadline and that has
+// not ended stuckGrace later: it logs and warns with a goroutine dump that
+// shows where the run waits, and marks the job stuck. Both waits are Go
+// timers, which stop while the machine sleeps, as the run's deadline does.
+// It returns whether it reported.
+func (j *job) watch(ctx context.Context, started time.Time, ended <-chan struct{}, log func(string, ...any), warn func(name, text string)) bool {
+	select {
+	case <-ended:
+		return false
+	case <-ctx.Done():
+	}
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return false
+	}
+	select {
+	case <-ended:
+		return false
+	case <-j.clock.After(stuckGrace):
+	}
+	text := fmt.Sprintf("running %s, past its %s timeout", j.clock.Now().Sub(started).Round(time.Second), j.timeout)
+	if j.dump != nil {
+		if path, err := j.dump(j.name, j.clock.Now()); err != nil {
+			text += fmt.Sprintf("; writing a goroutine dump: %v", err)
+		} else {
+			text += "; goroutine dump in " + path
+			j.mu.Lock()
+			j.st.Dump = path
+			j.mu.Unlock()
+		}
+	}
+	j.mu.Lock()
+	j.st.Stuck = true
+	j.mu.Unlock()
+	log("%s: %s", j.name, text)
+	warn(j.name, text)
+	if j.onStatus != nil {
+		j.onStatus()
+	}
+	return true
 }
 
 // phase runs f under a scope named name, nested in the scope of ctx.

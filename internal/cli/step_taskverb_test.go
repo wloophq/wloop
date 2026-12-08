@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/automation/automationtest"
 	"github.com/wloophq/wloop/internal/core/change"
+	"github.com/wloophq/wloop/internal/core/lock"
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/core/tasks/taskstest"
 	"github.com/wloophq/wloop/internal/domain/task"
@@ -88,7 +88,7 @@ func TestTaskVerbRecordsItsEventAndAnotherWorkflowReactsInChain(t *testing.T) {
 	eng := r.te.newEngine(ed)
 
 	for range 3 {
-		if _, _, err := eng.Sweep(ctx, &sync.Mutex{}); err != nil {
+		if _, _, err := eng.Sweep(ctx, &lock.Mutex{}); err != nil {
 			t.Fatal(err)
 		}
 	}

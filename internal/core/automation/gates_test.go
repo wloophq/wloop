@@ -34,7 +34,7 @@ func (planProfile) FirstOf(k gate.Kind) (gates.Def, bool) {
 type releaser struct{ r *rig }
 
 func (l releaser) Release(ctx context.Context, g gate.Gate) error {
-	l.r.loop.Lock()
+	_ = l.r.loop.LockContext(ctx)
 	defer l.r.loop.Unlock()
 	return l.r.e.Release(ctx, g)
 }

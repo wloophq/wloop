@@ -214,3 +214,70 @@ func listed(t *testing.T, path string) []int {
 	}
 	return out
 }
+
+func TestAChildThatExitsWhileAGrandchildHoldsItsOutputSucceeds(t *testing.T) {
+	for name, run := range map[string]func(*exec.Cmd) error{"Run": Run, "RunInGroup": RunInGroup} {
+		t.Run(name, func(t *testing.T) {
+			fresh(t)
+			cmd := exec.Command("/bin/sh", "-c", "echo hi; sleep 2 &")
+			var out bytes.Buffer
+			cmd.Stdout = &out
+			if err := run(cmd); err != nil {
+				t.Fatalf("a child that exited 0 failed: %v", err)
+			}
+			if out.String() != "hi\n" {
+				t.Fatalf("out %q", out.String())
+			}
+		})
+	}
+}
+
+func TestRunInGroupKeepsTheChildInTheCallersGroup(t *testing.T) {
+	fresh(t)
+	cmd := exec.Command("/bin/sh", "-c", "ps -o pgid= -p $$")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := RunInGroup(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(out.String()), strconv.Itoa(syscall.Getpgrp()); got != want {
+		t.Fatalf("the child led group %s, want the caller's %s", got, want)
+	}
+	if err := RunInGroup(exec.Command("/bin/sh", "-c", "exit 3")); err == nil {
+		t.Fatal("want the exit status as an error")
+	}
+}
+
+func TestRunInGroupReturnsWhenAGrandchildHoldsItsOutputPastTheContext(t *testing.T) {
+	fresh(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 2 & wait")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	done := make(chan error, 1)
+	go func() { done <- RunInGroup(cmd) }()
+	if err := wait(t, done); err == nil {
+		t.Fatal("a run whose context ended returned no error")
+	}
+}
+
+func TestRunWithoutTerminalLeadsASessionWithNoTerminal(t *testing.T) {
+	fresh(t)
+	cmd := exec.Command("/bin/sh", "-c", `ps -o pgid= -p $$; echo $$; if ( : </dev/tty ) 2>/dev/null; then echo tty; else echo none; fi`)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := RunWithoutTerminal(cmd); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Fields(out.String())
+	if len(got) != 3 || got[0] != got[1] || got[2] != "none" {
+		t.Fatalf("got %q, want the child leading its group with no terminal to open", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	cmd2 := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 60 & wait")
+	go func() { done <- RunWithoutTerminal(cmd2) }()
+	cancel()
+	wait(t, done)
+}

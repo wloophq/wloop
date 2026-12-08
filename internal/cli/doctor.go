@@ -537,6 +537,8 @@ func (e *Env) daemonHealthChecks(ctx context.Context, cfg config.Config, c *clie
 	now := e.Now()
 	for _, j := range h.Jobs {
 		switch interval := cmp.Or(j.Every, every[j.Name]); {
+		case j.Running && j.Stuck:
+			out = append(out, e.stuckJob(j, now))
 		case j.LastErr != "":
 			out = append(out, check{markMissing, "job " + j.Name, j.LastErr, "see " + filepath.Join(e.StateDir, "serve.err.log")})
 		case j.LastOK.IsZero() || interval == 0:
@@ -634,6 +636,17 @@ func notifierStart() string {
 		return ""
 	}
 	return fmt.Sprintf("launchctl kickstart gui/%d/%s", os.Getuid(), appAgentOf("").label)
+}
+
+// stuckJob is the check of a job whose run outlived its timeout, which the
+// job cannot run again until the daemon restarts.
+func (e *Env) stuckJob(j api.JobStatus, now time.Time) check {
+	info := fmt.Sprintf("running for %s, past its %s timeout", shortAge(now.Sub(j.LastRun), false), roundDuration(j.Timeout))
+	fix := "see " + filepath.Join(e.StateDir, "serve.err.log") + ", which says why the daemon wrote no goroutine dump, then " + restartHint()
+	if j.Dump != "" {
+		fix = "read " + j.Dump + ", then " + restartHint()
+	}
+	return check{markMissing, "job " + j.Name, info, fix}
 }
 
 // restartHint restarts the daemon in place, so it runs the installed binary

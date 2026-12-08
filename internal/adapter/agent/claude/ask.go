@@ -18,7 +18,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/turns"
 	"github.com/wloophq/wloop/internal/domain/usage"
 	"github.com/wloophq/wloop/internal/meter"
-	"github.com/wloophq/wloop/internal/procgroup"
+	"github.com/wloophq/wloop/pkg/procgroup"
 )
 
 // tierModels are Claude Code's model aliases, which follow the latest model

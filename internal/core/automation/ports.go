@@ -17,6 +17,13 @@ import (
 // no longer exists: an event of that unit is passed instead of held.
 var ErrUnitGone = errors.New("unit gone")
 
+// Locker is the loop lock a sweep takes to act on its plan, given up on
+// when the sweep's context ends; lock.Mutex is one.
+type Locker interface {
+	LockContext(ctx context.Context) error
+	Unlock()
+}
+
 // Units is a unit provider: the units it holds and each unit's facts.
 type Units interface {
 	List(ctx context.Context, p unit.ProviderID) ([]unit.Unit, error)

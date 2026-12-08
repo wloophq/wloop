@@ -282,7 +282,11 @@ func browserCommand() string {
 }
 
 func (e *Env) openInBrowser(ctx context.Context, url string) error {
-	_, err := e.Sh(ctx, browserCommand(), url)
+	open := e.Open
+	if open == nil {
+		open = e.Sh
+	}
+	_, err := open(ctx, browserCommand(), url)
 	return err
 }
 

@@ -3,12 +3,12 @@ package automation_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/wloophq/wloop/internal/core/automation"
 	"github.com/wloophq/wloop/internal/core/automation/automationtest"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/domain/draft"
 	"github.com/wloophq/wloop/internal/domain/unit"
 	"github.com/wloophq/wloop/internal/domain/workflow"
@@ -274,7 +274,7 @@ func (idleKeep) Prepare(context.Context, func(context.Context) error) error { re
 func TestASweepWhosePassNeverRunsFails(t *testing.T) {
 	r := newRig(t, withdrawWF("ask", draft.WithdrawAssigned))
 	r.e.Keep = idleKeep{r.units}
-	if _, _, err := r.e.Sweep(t.Context(), &sync.Mutex{}); err == nil {
+	if _, _, err := r.e.Sweep(t.Context(), &lock.Mutex{}); err == nil {
 		t.Fatal("a sweep whose pass never ran succeeded")
 	}
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/automation/automationtest"
 	"github.com/wloophq/wloop/internal/core/change"
 	"github.com/wloophq/wloop/internal/core/ingest/ingesttest"
+	"github.com/wloophq/wloop/internal/core/lock"
 	"github.com/wloophq/wloop/internal/core/turns"
 	"github.com/wloophq/wloop/internal/core/turns/turnstest"
 	dintent "github.com/wloophq/wloop/internal/domain/intent"
@@ -1091,7 +1092,7 @@ func workspaceUnit(path string) unit.Unit { return wsdomain.UnitOf(path) }
 
 func sweepOnce(t *testing.T, eng *automation.Engine) {
 	t.Helper()
-	if _, _, err := eng.Sweep(context.Background(), &sync.Mutex{}); err != nil {
+	if _, _, err := eng.Sweep(context.Background(), &lock.Mutex{}); err != nil {
 		t.Fatal(err)
 	}
 }
