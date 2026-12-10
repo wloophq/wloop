@@ -14,20 +14,25 @@ Each fixture is one conversation as {{name}} stores it. A run puts each through 
 3. a **blind reader** writes the same briefing from the items alone;
 4. a **judge** compares the two briefings and gives a severity (`none`, `minor`, `major`, `critical`) and the causes of each gap (`missing_item`, `spurious_item`, `wrong_assignee`, `wrong_waiting_on`, `wrong_state`, `wrong_resolution`, `missing_link`, `vague_summary`, `missing_context`, `wrong_verdict`, `other`).
 
-Each command runs in the Slack plugin through the running daemon, which reads the plugin's store and asks its agent; its output reaches the terminal as the plugin writes it. The extractor runs on the fast tier; the oracle, the blind reader and the judge on the frontier tier. Every stage's answer is cached under the output directory by the key of its inputs, so a rerun pays only for what changed.
+Each command runs in the Slack plugin through the running daemon, which reads the plugin's store and asks its agent; its output reaches the terminal as the plugin writes it. The extractor runs on the balanced tier, as the extraction job does by default; the oracle, the blind reader and the judge on the frontier tier. Every stage's answer is cached under the output directory by the key of its inputs, so a rerun pays only for what changed.
 
 ## Commands
 
 ```sh
 {{command}} slack eval export --since 2026-10-01 --until 2026-10-21 --out <dir> [--exclude <dir>]...
+{{command}} slack eval export --targets <file> --out <dir> [--exclude <dir>]...
 {{command}} slack eval run --fixtures <dir> --out <dir> [--split dev|holdout|all] [--label shipped] [--prompt <file>] \
-  [--extractor-tier fast] [--escalate-over-chars 0] [--judge-tier frontier] [--max-usd 20] [--jobs 4] [--language English] [--bar 0.8]
+  [--extractor-tier balanced] [--escalate-over-chars 0] [--judge-tier frontier] [--max-usd 20] [--jobs 4] [--language English] [--bar 0.8]
+{{command}} slack eval tasks --fixtures <dir> --out <dir> [--label shipped] [--prompt <file>] [--extractor-tier balanced] \
+  [--escalate-over-chars 0] [--max-usd 20] [--jobs 4] [--language English]
 {{command}} slack eval score --out <dir> --label <name> [--bar 0.8]
 {{command}} slack eval optimize --out <dir> --label <name> --prompt <file> --new <file>
 ```
 
 - `export` writes fixtures from your own stored Slack messages. They are your real conversations: `--out` (and `optimize`'s `--new`) must be outside any git checkout, and the command refuses a path inside one.
+- `export --targets` writes one fixture per line of a JSON-lines file, `{"unit": "<team>/<conversation>/<ts>", "at": "<RFC3339>", "expect": {"task": true, "class": "real"}}`: the conversation holds only the messages up to `at`, which is its now, and the fixture carries the expectation `tasks` scores. A segment of a DM is `<team>/<conversation>/seg/<id>`.
 - `run` runs the stages on a split and writes `<out>/<label>/manifest.json` and `score.json`. It stops starting calls before passing `--max-usd`; each extractor call is capped at $0.50 and each judge-stage call at $1.00.
+- `tasks` runs only the extractor, on the fixtures that carry an expectation, and scores whether the conversation asks something of you: a fixture is predicted a task when an open item waits on you. It writes `<out>/<label>/tasks.json` with each fixture's prediction and the items that waited on you, and prints the precision, the recall, the mean count of your items per predicted task, and the false positives and negatives by class. It shares the ledger cache of `run` under the same label.
 - `score` prints the score of a finished run again and checks the bar.
 - `optimize` reads the dev judgments of a run and writes one candidate prompt to `--new`, with a changelog. The call is capped at $5.
 

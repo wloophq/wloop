@@ -196,3 +196,73 @@ func writeFixture(path string, f eval.Fixture) error {
 	}
 	return os.WriteFile(path, raw, 0o600)
 }
+
+func TestExportTargetsCutEachConversationAtItsTime(t *testing.T) {
+	o := exportStore(t)
+	thread := dslack.ThreadUnit(exTeam, exChan, exTS(1))
+	early, late := time.Unix(1792500001, 5e8).UTC(), time.Unix(1792500003, 0).UTC()
+	o.Targets = []eval.Target{
+		{Unit: thread, At: early, Expect: &eval.Expect{Task: true, Class: "real"}},
+		{Unit: thread, At: late, Expect: &eval.Expect{Class: "meeting"}},
+	}
+	rep, err := eval.Export(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Written != 2 {
+		t.Fatalf("report %+v", rep)
+	}
+	set := loadSet(t, o.Out)
+	if len(set.Fixtures) != 2 || set.Fixtures[0].ID == set.Fixtures[1].ID {
+		t.Fatalf("fixtures %+v", set.Fixtures)
+	}
+	for _, f := range set.Fixtures {
+		switch {
+		case f.Expect == nil:
+			t.Errorf("%s: no expectation", f.ID)
+		case f.Expect.Task:
+			if f.Now != early.Format(time.RFC3339) || len(f.Messages) != 1 || f.Expect.Class != "real" {
+				t.Errorf("early fixture %+v", f)
+			}
+		default:
+			if f.Now != late.Format(time.RFC3339) || len(f.Messages) != 2 || f.Expect.Class != "meeting" {
+				t.Errorf("late fixture %+v", f)
+			}
+		}
+	}
+}
+
+func TestLoadTargetsReadsOneTargetPerLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "targets.jsonl")
+	lines := `{"unit": "T0000000001/C0000000001/1792500001.000100", "at": "2026-10-22T12:00:00Z", "expect": {"task": true, "class": "real"}}
+
+{"unit": "T0000000001/D0000000001/seg/s1", "at": "2026-10-22T13:00:00-03:00", "expect": {"task": false, "class": "meeting"}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := eval.LoadTargets(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ts) != 2 || ts[0].Unit != dslack.ThreadUnit(exTeam, exChan, "1792500001.000100") || !ts[0].Expect.Task ||
+		ts[1].Unit.Key != "T0000000001/D0000000001/seg/s1" || ts[1].Expect.Class != "meeting" || !ts[1].At.Equal(time.Date(2026, 10, 22, 16, 0, 0, 0, time.UTC)) {
+		t.Fatalf("targets %+v", ts)
+	}
+}
+
+func TestLoadTargetsRefusesAnInvalidLine(t *testing.T) {
+	for name, line := range map[string]string{
+		"bad unit":    `{"unit": "not-a-key", "at": "2026-10-22T12:00:00Z"}`,
+		"no time":     `{"unit": "T0000000001/C0000000001/1792500001.000100"}`,
+		"not an json": `unit at`,
+	} {
+		path := filepath.Join(t.TempDir(), "targets.jsonl")
+		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eval.LoadTargets(path); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+}

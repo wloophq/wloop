@@ -143,13 +143,13 @@ type SlackExtraction struct {
 
 func (e SlackExtraction) On() bool { return e.Enabled == nil || *e.Enabled }
 
-func (e SlackExtraction) TierName() string { return cmp.Or(e.Tier, "fast") }
+func (e SlackExtraction) TierName() string { return cmp.Or(e.Tier, "balanced") }
 
 func (e SlackExtraction) LanguageName() string { return cmp.Or(e.Language, "English") }
 
-func (e SlackExtraction) MaxCallUSD() float64 { return cmp.Or(e.PerCallUSD, 0.10) }
+func (e SlackExtraction) MaxCallUSD() float64 { return cmp.Or(e.PerCallUSD, 0.30) }
 
-func (e SlackExtraction) MaxDayUSD() float64 { return cmp.Or(e.PerDayUSD, 3.0) }
+func (e SlackExtraction) MaxDayUSD() float64 { return cmp.Or(e.PerDayUSD, 30.0) }
 
 func (e SlackExtraction) MaxDayCalls() int { return cmp.Or(e.PerDay, 500) }
 

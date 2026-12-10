@@ -576,7 +576,7 @@
                   "type": "string"
                 },
                 "per_call_usd": {
-                  "description": "What one extraction call may cost, in USD; 0 is 0.10.",
+                  "description": "What one extraction call may cost, in USD; 0 is 0.30.",
                   "type": "number"
                 },
                 "per_day": {
@@ -584,7 +584,7 @@
                   "type": "integer"
                 },
                 "per_day_usd": {
-                  "description": "What extraction may cost in a day, in USD; 0 is 3.",
+                  "description": "What extraction may cost in a day, in USD; 0 is 30.",
                   "type": "number"
                 },
                 "quiet": {
@@ -592,7 +592,7 @@
                   "type": "string"
                 },
                 "tier": {
-                  "description": "Its model tier; left out, fast.",
+                  "description": "Its model tier; left out, balanced.",
                   "enum": [
                     "fast",
                     "balanced",
