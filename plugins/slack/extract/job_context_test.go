@@ -127,3 +127,58 @@ func TestEscalationFallbackRespectsTheDailyCap(t *testing.T) {
 		t.Fatalf("summary %q, asks %+v; want the unit extracted the next day on the balanced tier only", summary, r.asker.asks)
 	}
 }
+
+func TestABaseCallOverTheCallCapFallsBackToTheFastTier(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Slack.Extraction.PerCallUSD = 0.10
+	r.asker.reply = func(_ int, q host.Ask) ([]byte, error) {
+		if q.Tier == host.TierBalanced {
+			return nil, host.ErrOverBudget
+		}
+		return answerJSON(t, nil, nil, nil, nil), nil
+	}
+	postUnits(r, 6)
+	summary, skipped := r.run(jT0.Add(2 * time.Minute))
+	if !strings.HasPrefix(summary, "extracted 6 of 6") || skipped != "" {
+		t.Fatalf("summary %q, skipped %q; want every unit extracted on the fast tier", summary, skipped)
+	}
+	tiers := map[host.Tier]int{}
+	for _, a := range r.asker.asks {
+		tiers[a.Tier]++
+	}
+	if tiers[host.TierBalanced] != 6 || tiers[host.TierFast] != 6 {
+		t.Fatalf("tiers %v, want each unit tried on balanced once and then fast", tiers)
+	}
+	if w := r.job.Warnings(); len(w) != 0 {
+		t.Fatalf("a base call over the cap fed the breaker: %v", w)
+	}
+	if !strings.Contains(strings.Join(r.logs, "\n"), "next on fast") {
+		t.Errorf("the fallback is not logged: %v", r.logs)
+	}
+}
+
+func TestAFastCallOverTheCallCapFails(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Slack.Extraction.Tier = "fast"
+	r.asker.reply = func(int, host.Ask) ([]byte, error) { return nil, host.ErrOverBudget }
+	postUnits(r, 1)
+	r.run(jT0.Add(2 * time.Minute))
+	if n := r.asker.calls(); n != 1 {
+		t.Fatalf("%d calls, want the fast call over the cap to fail with nothing lower to fall to", n)
+	}
+}
+
+func TestEveryTierOverTheCallCapStopsAtFast(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Slack.Extraction.EscalateOverChars = 1
+	r.asker.reply = func(int, host.Ask) ([]byte, error) { return nil, host.ErrOverBudget }
+	postUnits(r, 1)
+	r.run(jT0.Add(2 * time.Minute))
+	var got []host.Tier
+	for _, a := range r.asker.asks {
+		got = append(got, a.Tier)
+	}
+	if len(got) != 3 || got[0] != host.TierFrontier || got[1] != host.TierBalanced || got[2] != host.TierFast {
+		t.Fatalf("tiers %v, want frontier, balanced, then fast once", got)
+	}
+}

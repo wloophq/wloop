@@ -94,6 +94,9 @@ func (e evalEnv) slackEvalExport(ctx context.Context, args []string) error {
 		err      error
 	)
 	if *targetsFile != "" {
+		if *since != "" || *until != "" {
+			return errors.New("--targets replaces --since and --until; pass one or the other")
+		}
 		if targets, err = eval.LoadTargets(*targetsFile); err != nil {
 			return err
 		}
@@ -124,8 +127,8 @@ func (e evalEnv) slackEvalExport(ctx context.Context, args []string) error {
 	return nil
 }
 
-// runOptions parses the flags run and tasks share into their options, and
-// the bar run checks.
+// runOptions parses the flags of run, or of tasks, into their options, and
+// the bar run checks; tasks has no judge and no bar.
 func (e evalEnv) runOptions(ctx context.Context, name string, args []string) (eval.Options, float64, error) {
 	fs := e.evalFlags(name)
 	fixtures := fs.String("fixtures", "", "fixtures directory")
@@ -135,14 +138,18 @@ func (e evalEnv) runOptions(ctx context.Context, name string, args []string) (ev
 	promptFile := fs.String("prompt", "", "extractor prompt template; default the shipped one")
 	extractorTier := fs.String("extractor-tier", string(host.TierBalanced), "model tier of the extractor")
 	escalate := fs.Int("escalate-over-chars", 0, "send an extraction whose conversation renders longer to the frontier tier; 0 never")
-	judgeTier := fs.String("judge-tier", string(host.TierFrontier), "model tier of the oracle, the blind reader and the judge")
+	judged := name == "run"
+	judgeTier, bar := new(string), new(float64)
+	if judged {
+		judgeTier = fs.String("judge-tier", string(host.TierFrontier), "model tier of the oracle, the blind reader and the judge")
+		bar = fs.Float64("bar", 0, "fail unless the holdout is complete and its same_actions reaches it")
+	}
 	maxUSD := fs.Float64("max-usd", 20, "stop before the run spends more")
 	jobs := fs.Int("jobs", 4, "fixtures in flight")
 	viewerID := fs.String("viewer-id", "", "the viewer's Slack user id; default viewer.json of the fixtures")
 	viewerName := fs.String("viewer-name", "", "the viewer's name")
 	language := fs.String("language", "English", "language of every text field")
 	now := fs.String("now", "", "RFC3339 now of every fixture")
-	bar := fs.Float64("bar", 0, "fail unless the holdout is complete and its same_actions reaches it")
 	if err := fs.Parse(args); err != nil {
 		return eval.Options{}, 0, err
 	}
@@ -156,9 +163,11 @@ func (e evalEnv) runOptions(ctx context.Context, name string, args []string) (ev
 	if err != nil {
 		return eval.Options{}, 0, err
 	}
-	jt, err := host.ParseTier(*judgeTier)
-	if err != nil {
-		return eval.Options{}, 0, err
+	var jt host.Tier
+	if judged {
+		if jt, err = host.ParseTier(*judgeTier); err != nil {
+			return eval.Options{}, 0, err
+		}
 	}
 	if *now != "" {
 		if _, err := time.Parse(time.RFC3339, *now); err != nil {
@@ -214,8 +223,10 @@ func (e evalEnv) slackEvalTasks(ctx context.Context, args []string) error {
 		return err
 	}
 	rep, runErr := eval.RunTasks(ctx, o)
-	if err := printScore(e, rep.Score); err != nil {
-		return err
+	if rep.Score.Fixtures > 0 {
+		if err := printScore(e, map[string]eval.TaskScore{"inbox": rep.Score, "tasks": rep.Tasks}); err != nil {
+			return err
+		}
 	}
 	return runErr
 }

@@ -122,7 +122,7 @@ func (c Config) Service() string { return cmp.Or(c.Slack.KeychainService, c.Bran
 type SlackExtraction struct {
 	// Enabled nil is on.
 	Enabled *bool `json:"enabled,omitempty"`
-	// Tier is fast, balanced or frontier; empty is fast.
+	// Tier is fast, balanced or frontier; empty is balanced.
 	Tier       string  `json:"tier,omitempty"`
 	Language   string  `json:"language,omitempty"`
 	PerCallUSD float64 `json:"per_call_usd,omitempty"`

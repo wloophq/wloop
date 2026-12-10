@@ -90,6 +90,10 @@ func Export(ctx context.Context, o ExportOptions) (ExportReport, error) {
 				at, ok := tsTime(m.TS)
 				return !ok || at.After(tg.At)
 			})
+			if editedAfter(msgs, tg.At) {
+				rep.Excluded++
+				continue
+			}
 		}
 		if len(msgs) == 0 {
 			continue
@@ -126,7 +130,10 @@ func Export(ctx context.Context, o ExportOptions) (ExportReport, error) {
 		}
 		f := fixture(u, conv, msgs, names, viewer, o.Now)
 		if !tg.At.IsZero() {
-			f.ID, f.Now = targetID(u, tg.At), tg.At.Format(time.RFC3339)
+			f.ID, f.Now = targetID(u, tg.At), tg.At.Format(time.RFC3339Nano)
+			for i := range f.Messages {
+				f.Messages[i].Reactions = nil
+			}
 		}
 		f.Expect = tg.Expect
 		if conv.Kind.DM() {
@@ -279,6 +286,9 @@ func LoadTargets(path string) ([]Target, error) {
 		}
 		out = append(out, Target{Unit: u, At: at, Expect: row.Expect})
 	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: no target", path)
+	}
 	return out, nil
 }
 
@@ -304,6 +314,15 @@ func fixture(u unit.Unit, c slack.Conversation, msgs []slack.Message, names map[
 		f.Kind = "mention"
 	}
 	return f
+}
+
+// editedAfter says whether a message of msgs was edited after at: the store
+// keeps only its latest text, which the conversation did not show at at.
+func editedAfter(msgs []slack.Message, at time.Time) bool {
+	return slices.ContainsFunc(msgs, func(m slack.Message) bool {
+		t, ok := tsTime(m.EditedTS)
+		return ok && t.After(at)
+	})
 }
 
 func fixtureMessage(m slack.Message, names map[string]string) Message {

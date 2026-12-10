@@ -17,8 +17,9 @@ const (
 )
 
 // tasksAsker answers each extraction by the fixture's first message: "ask"
-// waits on the viewer, "twice" twice, "settled" is resolved, anything else
-// waits on someone else.
+// waits on the viewer, "twice" twice, "settled" is resolved, "mine" was
+// requested by the viewer and waits on someone else, anything else is someone
+// else's and waits on them.
 type tasksAsker struct{ scripted }
 
 func (a *tasksAsker) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
@@ -45,8 +46,11 @@ func (a *tasksAsker) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
 		item["state"] = "resolved"
 		item["resolution"] = "done"
 	case strings.HasPrefix(text, "ask"):
+	case strings.HasPrefix(text, "mine"):
+		item["requester"] = map[string]any{"id": taskViewer, "name": ""}
+		item["assignees"], item["waiting_on"] = waits(taskOther), waits(taskOther)
 	default:
-		item["waiting_on"] = waits(taskOther)
+		item["assignees"], item["waiting_on"] = waits(taskOther), waits(taskOther)
 	}
 	ans.JSON, _ = json.Marshal(out)
 	return ans, nil
@@ -55,6 +59,11 @@ func (a *tasksAsker) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
 func taskFixture(id, text string, expect *Expect) Fixture {
 	return Fixture{ID: id, Kind: "thread", ChannelID: "C0000000001", ChannelType: "channel", Now: DefaultNow, Expect: expect,
 		Messages: []Message{{TS: "1792500" + id[1:] + ".000100", UserID: taskOther, UserName: "ann", Text: text}}}
+}
+
+func dmFixtureOf(f Fixture) Fixture {
+	f.ChannelType = "im"
+	return f
 }
 
 func tasksSet() Set {
@@ -66,6 +75,8 @@ func tasksSet() Set {
 		taskFixture("x005", "twice: rotate both keys", &Expect{Task: true, Class: "real"}),
 		taskFixture("x006", "settled: the budget was sent", &Expect{Class: "others"}),
 		taskFixture("x007", "ask: no label here", nil),
+		taskFixture("x008", "mine: send me the numbers", &Expect{Task: true, Class: "real"}),
+		dmFixtureOf(taskFixture("x009", "fyi: lunch moved to noon", &Expect{Class: "meeting"})),
 	}}
 }
 
@@ -78,26 +89,30 @@ func TestTasksScoresWhetherAnOpenItemWaitsOnTheViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := rep.Score
-	if s.Fixtures != 6 || s.TP != 2 || s.FP != 1 || s.FN != 1 || s.TN != 2 {
-		t.Fatalf("confusion %+v", s)
+	if s.Fixtures != 8 || s.TP != 2 || s.FP != 1 || s.FN != 2 || s.TN != 3 {
+		t.Fatalf("inbox confusion %+v", s)
 	}
-	if s.Precision != 2.0/3 || s.Recall != 2.0/3 {
-		t.Errorf("precision %v recall %v", s.Precision, s.Recall)
+	if s.Precision != 2.0/3 || s.Recall != 0.5 {
+		t.Errorf("inbox precision %v recall %v", s.Precision, s.Recall)
 	}
 	if s.ViewerItemsPerTask != 4.0/3 {
 		t.Errorf("viewer items per predicted task %v, want 4/3", s.ViewerItemsPerTask)
 	}
-	if s.FalsePositives["meeting"] != 1 || s.FalseNegatives["real"] != 1 {
-		t.Errorf("by class: fp %v fn %v", s.FalsePositives, s.FalseNegatives)
+	if s.FalsePositives["meeting"] != 1 || s.FalseNegatives["real"] != 2 {
+		t.Errorf("inbox by class: fp %v fn %v", s.FalsePositives, s.FalseNegatives)
 	}
-	if n := len(a.byStage()["ledger"]); n != 6 || len(a.calls) != 6 {
-		t.Errorf("%d extraction calls of %d, want only the 6 labeled fixtures extracted", n, len(a.calls))
+	tasks := rep.Tasks
+	if tasks.TP != 3 || tasks.FP != 2 || tasks.FN != 1 || tasks.TN != 2 || tasks.ViewerItemsPerTask != 6.0/5 {
+		t.Fatalf("any-task confusion %+v, want the viewer's request and the DM to open tasks too", tasks)
+	}
+	if n := len(a.byStage()["ledger"]); n != 8 || len(a.calls) != 8 {
+		t.Errorf("%d extraction calls of %d, want only the 8 labeled fixtures extracted", n, len(a.calls))
 	}
 	var file TasksFile
 	if err := readJSON(filepath.Join(o.Out, o.Label, "tasks.json"), &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Fixtures) != 6 || file.Score.TP != 2 {
+	if len(file.Fixtures) != 8 || file.Score.TP != 2 || file.Tasks.TP != 3 {
 		t.Fatalf("tasks.json %+v", file)
 	}
 	for _, f := range file.Fixtures {
@@ -109,7 +124,7 @@ func TestTasksScoresWhetherAnOpenItemWaitsOnTheViewer(t *testing.T) {
 
 func TestTasksRefusesASetWithoutExpectations(t *testing.T) {
 	set := tasksSet()
-	set.Fixtures = set.Fixtures[6:]
+	set.Fixtures = set.Fixtures[6:7]
 	a := &tasksAsker{scripted{set: set}}
 	if _, err := RunTasks(context.Background(), options(t, a, set)); err == nil {
 		t.Fatal("a set with no expectation ran")
