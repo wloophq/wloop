@@ -205,6 +205,8 @@ var (
 	ErrUnsupported = errors.New("not supported")
 	// ErrUnfit: the agent's answer to an Ask does not fit what was asked.
 	ErrUnfit = errors.New("answer does not fit")
+	// ErrOverBudget: an Ask ran over its MaxCostUSD.
+	ErrOverBudget = errors.New("the call ran over its budget")
 	// ErrMayHavePosted: a Publish failed after its post may have reached
 	// the source; the host asks a person to confirm before a retry.
 	ErrMayHavePosted = errors.New("may have been posted")

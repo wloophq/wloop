@@ -34,6 +34,8 @@ func toStatus(err error) error {
 		code = codes.Unimplemented
 	case errors.Is(err, ErrUnfit):
 		code = codes.FailedPrecondition
+	case errors.Is(err, ErrOverBudget):
+		code = codes.ResourceExhausted
 	case errors.Is(err, ErrStale):
 		code = codes.Aborted
 	case errors.Is(err, context.Canceled):
@@ -100,6 +102,8 @@ func fromStatus(err error) error {
 		return fmt.Errorf("%w: %s", ErrUnsupported, st.Message())
 	case codes.FailedPrecondition:
 		return fmt.Errorf("%w: %s", ErrUnfit, st.Message())
+	case codes.ResourceExhausted:
+		return fmt.Errorf("%w: %s", ErrOverBudget, strings.TrimPrefix(st.Message(), ErrOverBudget.Error()+": "))
 	case codes.Aborted:
 		return fmt.Errorf("%w: %s", ErrStale, st.Message())
 	case codes.Canceled:

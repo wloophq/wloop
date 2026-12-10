@@ -55,6 +55,8 @@ func exportStore(t *testing.T) eval.ExportOptions {
 	first := msg(1, exOther, "<@U0000000001> please review the widget plan")
 	first.Mentions = []string{exViewer}
 	first.Reactions = []dslack.Reaction{{Name: "eyes", Users: []string{exViewer}}}
+	notes := msg(10, exOther, "standup notes")
+	notes.EditedTS = exTS(20)
 	facts := dslack.Facts{
 		Team: exTeam,
 		Conversations: []dslack.Conversation{
@@ -63,7 +65,7 @@ func exportStore(t *testing.T) eval.ExportOptions {
 		},
 		Threads: []dslack.Thread{
 			{Conversation: exChan, TS: exTS(1), LatestReply: exTS(2), ReplyCount: 1, Messages: []dslack.Message{first, reply(2, 1, exOther, "also cc the docs team")}},
-			{Conversation: exChan, TS: exTS(10), Messages: []dslack.Message{msg(10, exOther, "standup notes")}},
+			{Conversation: exChan, TS: exTS(10), Messages: []dslack.Message{notes}},
 		},
 		DMs: []dslack.DMWindow{{Conversation: exDM, Latest: exTS(101), Messages: []dslack.Message{
 			msg(100, exOther, "can you send the budget?"), msg(101, exViewer, "tomorrow"),
@@ -195,4 +197,90 @@ func writeFixture(path string, f eval.Fixture) error {
 		return err
 	}
 	return os.WriteFile(path, raw, 0o600)
+}
+
+func TestExportTargetsCutEachConversationAtItsTime(t *testing.T) {
+	o := exportStore(t)
+	thread := dslack.ThreadUnit(exTeam, exChan, exTS(1))
+	early, late := time.Unix(1792500001, 5e8).UTC(), time.Unix(1792500003, 0).UTC()
+	o.Targets = []eval.Target{
+		{Unit: thread, At: early, Expect: &eval.Expect{Task: true, Class: "real"}},
+		{Unit: thread, At: late, Expect: &eval.Expect{Class: "meeting"}},
+		{Unit: dslack.ThreadUnit(exTeam, exChan, exTS(10)), At: time.Unix(1792500015, 0).UTC(), Expect: &eval.Expect{Class: "others"}},
+	}
+	rep, err := eval.Export(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Written != 2 || rep.Excluded != 1 {
+		t.Fatalf("report %+v, want the conversation edited after its cut left out", rep)
+	}
+	set := loadSet(t, o.Out)
+	if len(set.Fixtures) != 2 || set.Fixtures[0].ID == set.Fixtures[1].ID {
+		t.Fatalf("fixtures %+v", set.Fixtures)
+	}
+	for _, f := range set.Fixtures {
+		for _, m := range f.Messages {
+			if len(m.Reactions) > 0 {
+				t.Errorf("%s: a reaction of unknown time crossed the cut: %+v", f.ID, m)
+			}
+		}
+		switch {
+		case f.Expect == nil:
+			t.Errorf("%s: no expectation", f.ID)
+		case f.Expect.Task:
+			if f.Now != early.Format(time.RFC3339Nano) || len(f.Messages) != 1 || f.Expect.Class != "real" {
+				t.Errorf("early fixture %+v", f)
+			}
+		default:
+			if f.Now != late.Format(time.RFC3339Nano) || len(f.Messages) != 2 || f.Expect.Class != "meeting" {
+				t.Errorf("late fixture %+v", f)
+			}
+		}
+	}
+}
+
+func TestLoadTargetsReadsOneTargetPerLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "targets.jsonl")
+	lines := `{"unit": "T0000000001/C0000000001/1792500001.000100", "at": "2026-10-22T12:00:00Z", "expect": {"task": true, "class": "real"}}
+
+{"unit": "T0000000001/D0000000001/seg/s1", "at": "2026-10-22T13:00:00-03:00", "expect": {"task": false, "class": "meeting"}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := eval.LoadTargets(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ts) != 2 || ts[0].Unit != dslack.ThreadUnit(exTeam, exChan, "1792500001.000100") || !ts[0].Expect.Task ||
+		ts[1].Unit.Key != "T0000000001/D0000000001/seg/s1" || ts[1].Expect.Class != "meeting" || !ts[1].At.Equal(time.Date(2026, 10, 22, 16, 0, 0, 0, time.UTC)) {
+		t.Fatalf("targets %+v", ts)
+	}
+}
+
+func TestLoadTargetsRefusesAnInvalidLine(t *testing.T) {
+	for name, line := range map[string]string{
+		"bad unit":    `{"unit": "not-a-key", "at": "2026-10-22T12:00:00Z"}`,
+		"no time":     `{"unit": "T0000000001/C0000000001/1792500001.000100"}`,
+		"not an json": `unit at`,
+	} {
+		path := filepath.Join(t.TempDir(), "targets.jsonl")
+		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := eval.LoadTargets(path); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+}
+
+func TestLoadTargetsRefusesAFileWithNoTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "targets.jsonl")
+	if err := os.WriteFile(path, []byte("\n  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eval.LoadTargets(path); err == nil {
+		t.Fatal("a file with no target loaded")
+	}
 }

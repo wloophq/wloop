@@ -70,8 +70,8 @@ func TestLongUnitEscalatesToFrontierWithinTheCaps(t *testing.T) {
 			t.Errorf("an escalated call lost the per-call cap: %+v", a.MaxCostUSD)
 		}
 	}
-	if tiers[host.TierFast] != 1 || tiers[host.TierFrontier] != 1 {
-		t.Fatalf("tiers %v, want one fast and one frontier", tiers)
+	if tiers[host.TierBalanced] != 1 || tiers[host.TierFrontier] != 1 {
+		t.Fatalf("tiers %v, want one balanced and one frontier", tiers)
 	}
 	if !strings.Contains(strings.Join(r.logs, "\n"), "escalated to frontier") {
 		t.Errorf("the escalation is not logged: %v", r.logs)
@@ -90,14 +90,14 @@ func TestEscalationOverTheCallCapFallsBackToTheBaseTier(t *testing.T) {
 	postUnits(r, 6)
 	summary, skipped := r.run(jT0.Add(2 * time.Minute))
 	if !strings.HasPrefix(summary, "extracted 6 of 6") || skipped != "" {
-		t.Fatalf("summary %q, skipped %q; want every unit extracted on the fast tier", summary, skipped)
+		t.Fatalf("summary %q, skipped %q; want every unit extracted on the balanced tier", summary, skipped)
 	}
 	tiers := map[host.Tier]int{}
 	for _, a := range r.asker.asks {
 		tiers[a.Tier]++
 	}
-	if tiers[host.TierFrontier] != 6 || tiers[host.TierFast] != 6 {
-		t.Fatalf("tiers %v, want each unit escalated once and then fast", tiers)
+	if tiers[host.TierFrontier] != 6 || tiers[host.TierBalanced] != 6 {
+		t.Fatalf("tiers %v, want each unit escalated once and then balanced", tiers)
 	}
 	if w := r.job.Warnings(); len(w) != 0 {
 		t.Fatalf("an escalated call over the cap fed the breaker: %v", w)
@@ -123,7 +123,62 @@ func TestEscalationFallbackRespectsTheDailyCap(t *testing.T) {
 		t.Fatalf("a held fallback fed the breaker: %v", w)
 	}
 	summary, _ := r.run(jT0.Add(25 * time.Hour))
-	if !strings.HasPrefix(summary, "extracted 1 of 1") || r.asker.asks[1].Tier != host.TierFast {
-		t.Fatalf("summary %q, asks %+v; want the unit extracted the next day on the fast tier only", summary, r.asker.asks)
+	if !strings.HasPrefix(summary, "extracted 1 of 1") || r.asker.asks[1].Tier != host.TierBalanced {
+		t.Fatalf("summary %q, asks %+v; want the unit extracted the next day on the balanced tier only", summary, r.asker.asks)
+	}
+}
+
+func TestABaseCallOverTheCallCapFallsBackToTheFastTier(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Slack.Extraction.PerCallUSD = 0.10
+	r.asker.reply = func(_ int, q host.Ask) ([]byte, error) {
+		if q.Tier == host.TierBalanced {
+			return nil, host.ErrOverBudget
+		}
+		return answerJSON(t, nil, nil, nil, nil), nil
+	}
+	postUnits(r, 6)
+	summary, skipped := r.run(jT0.Add(2 * time.Minute))
+	if !strings.HasPrefix(summary, "extracted 6 of 6") || skipped != "" {
+		t.Fatalf("summary %q, skipped %q; want every unit extracted on the fast tier", summary, skipped)
+	}
+	tiers := map[host.Tier]int{}
+	for _, a := range r.asker.asks {
+		tiers[a.Tier]++
+	}
+	if tiers[host.TierBalanced] != 6 || tiers[host.TierFast] != 6 {
+		t.Fatalf("tiers %v, want each unit tried on balanced once and then fast", tiers)
+	}
+	if w := r.job.Warnings(); len(w) != 0 {
+		t.Fatalf("a base call over the cap fed the breaker: %v", w)
+	}
+	if !strings.Contains(strings.Join(r.logs, "\n"), "next on fast") {
+		t.Errorf("the fallback is not logged: %v", r.logs)
+	}
+}
+
+func TestAFastCallOverTheCallCapFails(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Slack.Extraction.Tier = "fast"
+	r.asker.reply = func(int, host.Ask) ([]byte, error) { return nil, host.ErrOverBudget }
+	postUnits(r, 1)
+	r.run(jT0.Add(2 * time.Minute))
+	if n := r.asker.calls(); n != 1 {
+		t.Fatalf("%d calls, want the fast call over the cap to fail with nothing lower to fall to", n)
+	}
+}
+
+func TestEveryTierOverTheCallCapStopsAtFast(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Slack.Extraction.EscalateOverChars = 1
+	r.asker.reply = func(int, host.Ask) ([]byte, error) { return nil, host.ErrOverBudget }
+	postUnits(r, 1)
+	r.run(jT0.Add(2 * time.Minute))
+	var got []host.Tier
+	for _, a := range r.asker.asks {
+		got = append(got, a.Tier)
+	}
+	if len(got) != 3 || got[0] != host.TierFrontier || got[1] != host.TierBalanced || got[2] != host.TierFast {
+		t.Fatalf("tiers %v, want frontier, balanced, then fast once", got)
 	}
 }
