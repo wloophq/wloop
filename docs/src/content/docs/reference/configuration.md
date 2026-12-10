@@ -149,8 +149,8 @@ A plugin's settings live under its id (`github`, `slack`), and `<id>.enabled` sw
 | `plugins.slack.extraction.enabled` | bool |  | Switches the extraction job; left out, it is on. |
 | `plugins.slack.extraction.tier` | one of `fast`, `balanced`, `frontier` |  | Its model tier; left out, balanced. |
 | `plugins.slack.extraction.language` | string |  | The language the extraction writes in; empty is English. |
-| `plugins.slack.extraction.per_call_usd` | number |  | What one extraction call may cost, in USD; 0 is 0.30. |
-| `plugins.slack.extraction.per_day_usd` | number |  | What extraction may cost in a day, in USD; 0 is 30. |
+| `plugins.slack.extraction.per_call_usd` | number |  | What one extraction call may cost, in USD; 0 is 1. |
+| `plugins.slack.extraction.per_day_usd` | number |  | What extraction may cost in a day, in USD; 0 is 60. |
 | `plugins.slack.extraction.per_day` | integer |  | Extraction calls per day; 0 is 500. |
 | `plugins.slack.extraction.quiet` | duration |  | How long a unit stays unchanged before it runs; empty is 90s. |
 | `plugins.slack.extraction.max_wait` | duration |  | The longest delay of a unit's oldest change; empty is 10m. |
