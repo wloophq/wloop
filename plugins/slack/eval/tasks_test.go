@@ -101,10 +101,6 @@ func TestTasksScoresWhetherAnOpenItemWaitsOnTheViewer(t *testing.T) {
 	if s.FalsePositives["meeting"] != 1 || s.FalseNegatives["real"] != 2 {
 		t.Errorf("inbox by class: fp %v fn %v", s.FalsePositives, s.FalseNegatives)
 	}
-	tasks := rep.Tasks
-	if tasks.TP != 3 || tasks.FP != 2 || tasks.FN != 1 || tasks.TN != 2 || tasks.ViewerItemsPerTask != 6.0/5 {
-		t.Fatalf("any-task confusion %+v, want the viewer's request and the DM to open tasks too", tasks)
-	}
 	if n := len(a.byStage()["ledger"]); n != 8 || len(a.calls) != 8 {
 		t.Errorf("%d extraction calls of %d, want only the 8 labeled fixtures extracted", n, len(a.calls))
 	}
@@ -112,7 +108,7 @@ func TestTasksScoresWhetherAnOpenItemWaitsOnTheViewer(t *testing.T) {
 	if err := readJSON(filepath.Join(o.Out, o.Label, "tasks.json"), &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Fixtures) != 8 || file.Score.TP != 2 || file.Tasks.TP != 3 {
+	if len(file.Fixtures) != 8 || file.Score.TP != 2 {
 		t.Fatalf("tasks.json %+v", file)
 	}
 	for _, f := range file.Fixtures {

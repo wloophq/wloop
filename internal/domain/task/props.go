@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/wloophq/wloop/internal/domain/items"
+	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
 // Value is a property's value: the field its PropType names is set, the
@@ -99,6 +100,29 @@ var RoleTypes = map[Role]PropType{RoleArea: PropString, RoleContexts: PropString
 type Profile interface {
 	States
 	PropOf(r Role) (name string, values []string)
+}
+
+// Rules are the profile as Reconcile reads it: Profile, and whether an open item that does not wait on Me calls
+// for a task.
+type Rules interface {
+	Profile
+	Opens(f ItemFacts) (bool, error)
+}
+
+// ItemFacts are what Rules.Opens reads of an open item that does not wait on Me, on the unit Reconcile runs on.
+type ItemFacts struct {
+	UnitProvider unit.ProviderID
+	// UnitFollowed is UnitFacts.Cares.
+	UnitFollowed bool
+	// Waits says that the item waits on someone, never Me.
+	Waits bool
+	// UnitKey says that the item's task key names the unit, as a plugin keys the unit's own task.
+	UnitKey       bool
+	RequestedByMe bool
+	// AssignedToMe says that Me is an assignee while no other assignee is someone the item waits on.
+	AssignedToMe bool
+	// Held says that an open task holds the item.
+	Held bool
 }
 
 // Prop is the task's property name; a zero Value when it is unset.

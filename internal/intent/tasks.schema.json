@@ -57,6 +57,17 @@
       },
       "type": "object"
     },
+    "opens": {
+      "additionalProperties": false,
+      "description": "Which items open a task besides those that wait on you.",
+      "properties": {
+        "expr": {
+          "description": "A predicate over each open item that does not wait on you (item.*, the facts of the slot opens): where it holds, the item calls for a task, so it opens one in the ready category or keeps the open task holding it; where it holds not, a derived task none of whose items calls for it resolves. An item that waits on you always opens one, in the inbox.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "owed_by": {
       "additionalProperties": false,
       "description": "Who owes a task's next step.",

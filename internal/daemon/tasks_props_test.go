@@ -14,7 +14,9 @@ import (
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/core/tasks/taskstest"
 	"github.com/wloophq/wloop/internal/domain/gate"
+	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
+	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
 func TestTaskViewServesPropsAndParent(t *testing.T) {
@@ -61,10 +63,27 @@ func TestTaskViewServesPropsAndParent(t *testing.T) {
 	}
 }
 
-// profileStates are a profile's states a test changes, as a reload would.
+// profileStates are a profile's states and opens rule a test changes, as a reload would; the bundled rule while
+// opens is nil.
 type profileStates struct {
-	mu sync.Mutex
-	m  map[string]task.Category
+	mu    sync.Mutex
+	m     map[string]task.Category
+	opens func(task.ItemFacts) bool
+}
+
+func (p *profileStates) setOpens(rule func(task.ItemFacts) bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.opens = rule
+}
+
+func (p *profileStates) Opens(f task.ItemFacts) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.opens == nil {
+		return taskstest.BundledStates.Opens(f)
+	}
+	return p.opens(f), nil
 }
 
 func (p *profileStates) set(m map[string]task.Category) {
@@ -123,4 +142,32 @@ func TestTheSyncWorkerRecategorizesAtStartAndOnAReload(t *testing.T) {
 	if c := category(); c != task.CategoryReady {
 		t.Errorf("a task in a removed state changed category to %s", c)
 	}
+}
+
+func TestAProfileReloadSyncsEveryUnit(t *testing.T) {
+	t.Parallel()
+	states := &profileStates{m: map[string]task.Category{"inbox": task.CategoryInbox, "next": task.CategoryReady, "done": task.CategoryDone},
+		opens: func(task.ItemFacts) bool { return false }}
+	r := newTasksRig(t, nil)
+	r.g = coretasks.New(coretasks.Deps{States: states, Store: r.db.Tasks(), Items: r.ledger, Facts: coretasks.CardFacts{Cards: r.db.Cards()},
+		Me: meID, Clock: fixedClock(tasksNow)})
+	r.s.deps.Tasks = r.g
+	ana := items.Person{Key: "github:ana", Name: "ana"}
+	requested := items.Op{Op: items.OpCreate, Unit: r7u, Item: "i2", Anchor: unit.Anchor{Ref: "user:i2"}, Fields: &items.Fields{Kind: ptrOf(items.Todo),
+		Summary: ptrOf("ana sends the numbers"), Requester: &items.Person{Key: "github:me", Name: "me"}, WaitingOn: &[]items.Person{ana}}}
+	if _, err := r.ledger.Apply(context.Background(), items.User, []items.Op{owedToMe(r7u, "i1"), requested}); err != nil {
+		t.Fatal(err)
+	}
+	tasks := func() []task.Task {
+		es, err := r.db.Tasks().TasksOf(context.Background(), r7u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return es
+	}
+	r.startSync(t)
+	waitFor(t, func() bool { return len(tasks()) == 1 })
+	states.setOpens(func(task.ItemFacts) bool { return true })
+	r.log.Note(port.TopicConfig)
+	waitFor(t, func() bool { return len(tasks()) == 2 })
 }

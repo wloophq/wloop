@@ -57,6 +57,12 @@ func (bundledStates) PropOf(r task.Role) (string, []string) {
 	return "", nil
 }
 
+// Opens is the bundled opens.expr.
+func (bundledStates) Opens(f task.ItemFacts) (bool, error) {
+	return f.UnitProvider != "slack" && (f.Held && f.Waits && !f.UnitKey ||
+		(f.Waits || f.UnitKey) && (f.RequestedByMe || f.AssignedToMe || f.UnitFollowed)), nil
+}
+
 func must[T any](t *testing.T, v T, err error) T {
 	t.Helper()
 	if err != nil {
@@ -65,7 +71,7 @@ func must[T any](t *testing.T, v T, err error) T {
 	return v
 }
 
-func reconciled(t *testing.T, f task.UnitFacts, its []items.Item, me task.Me, have []task.Task, st task.Profile, now time.Time) []task.Change {
+func reconciled(t *testing.T, f task.UnitFacts, its []items.Item, me task.Me, have []task.Task, st task.Rules, now time.Time) []task.Change {
 	t.Helper()
 	cs, err := task.Reconcile(f, its, me, have, st, now)
 	return must(t, cs, err)

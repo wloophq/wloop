@@ -224,7 +224,7 @@ func (e evalEnv) slackEvalTasks(ctx context.Context, args []string) error {
 	}
 	rep, runErr := eval.RunTasks(ctx, o)
 	if rep.Score.Fixtures > 0 {
-		if err := printScore(e, map[string]eval.TaskScore{"inbox": rep.Score, "tasks": rep.Tasks}); err != nil {
+		if err := printScore(e, rep.Score); err != nil {
 			return err
 		}
 	}

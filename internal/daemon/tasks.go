@@ -1435,9 +1435,9 @@ func (ev *taskViewer) nothingToPick(e task.Task, verb task.Verb) string {
 }
 
 // syncTasks runs Sync once per burst of item, source-event, card and gate notes, on its own goroutine, until ctx
-// ends: everything at start, after an All note and when the user's identity grows, and each minute for the
-// snoozes and stars that come due. At start and after each profile reload it first recategorizes the stored
-// tasks.
+// ends: everything at start, after an All note, after each profile reload, so a changed opens rule applies to
+// every unit, and when the user's identity grows, and each minute for the snoozes and stars that come due. At
+// start and after each profile reload it first recategorizes the stored tasks.
 func (s *Server) syncTasks(ctx context.Context) {
 	g := s.deps.Tasks
 	var poke <-chan struct{}
@@ -1461,6 +1461,11 @@ func (s *Server) syncTasks(ctx context.Context) {
 			c := s.deps.Changes.Since(from, syncInputs)
 			from, all, units = c.Gen, all || c.All, c.Units
 		}
+		if s.deps.Changes != nil {
+			c := s.deps.Changes.Since(cfgFrom, port.TopicConfig)
+			reloaded := c.Has(port.TopicConfig)
+			cfgFrom, recategorize, all = c.Gen, recategorize || reloaded, all || reloaded
+		}
 		if !settled {
 			grew, err := s.deps.TasksMe(ctx)
 			switch {
@@ -1481,10 +1486,6 @@ func (s *Server) syncTasks(ctx context.Context) {
 		}
 		units = append(units, retry...)
 		all, retry = false, nil
-		if s.deps.Changes != nil {
-			c := s.deps.Changes.Since(cfgFrom, port.TopicConfig)
-			cfgFrom, recategorize = c.Gen, recategorize || c.Has(port.TopicConfig)
-		}
 		if recategorize {
 			recategorize = !s.recategorize(ctx, g)
 		}

@@ -30,7 +30,7 @@ func defaultLists() []byte {
 }
 
 // splitLists is src, the tables of tasks.toml and views.toml together,
-// as the two files: [verbs.*], [states.*], [props.*], [owed_by], [chat],
+// as the two files: [verbs.*], [states.*], [props.*], [owed_by], [opens], [chat],
 // [attribution], [detail] and [runs.*] tables in tasks.toml, the rest in views.toml.
 func splitLists(src string) map[string]string {
 	out := map[string]string{}
@@ -42,7 +42,7 @@ func splitLists(src string) map[string]string {
 		}
 		if strings.HasPrefix(line, "[") {
 			file = ViewsFile
-			if strings.HasPrefix(line, "[verbs") || strings.HasPrefix(line, "[states") || strings.HasPrefix(line, "[props") || strings.HasPrefix(line, "[owed_by") || strings.HasPrefix(line, "[chat]") ||
+			if strings.HasPrefix(line, "[verbs") || strings.HasPrefix(line, "[states") || strings.HasPrefix(line, "[props") || strings.HasPrefix(line, "[owed_by") || strings.HasPrefix(line, "[opens]") || strings.HasPrefix(line, "[chat]") ||
 				strings.HasPrefix(line, "[attribution]") || strings.HasPrefix(line, "[detail]") || strings.HasPrefix(line, "[runs") {
 				file = TasksFile
 			}

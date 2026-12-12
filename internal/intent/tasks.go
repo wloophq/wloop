@@ -67,6 +67,10 @@ type TasksDef struct {
 	// OwedBy is owed_by.expr as written; Owed is it compiled over OwedByEnv, nil when the profile has none.
 	OwedBy string
 	Owed   *expr.Program
+	// OpensExpr is opens.expr as written; OpensRule is it compiled over the facts of builtin.OpensSlot, nil when
+	// the profile has none.
+	OpensExpr string
+	OpensRule *expr.Program
 	// ChatIntent is the intent of the turn a chat message starts on a task with no live session.
 	ChatIntent string
 	// ChatAt is where the layer that set ChatIntent sets it.
@@ -345,6 +349,7 @@ type mTasks struct {
 	Props            map[string]mProp     `toml:"props"`
 	States           map[string]mState    `toml:"states"`
 	OwedBy           *mOwedBy             `toml:"owed_by"`
+	Opens            *mOpens              `toml:"opens"`
 	Chat             *mChat               `toml:"chat"`
 	Attribution      *mAttribution        `toml:"attribution"`
 	Detail           *mDetail             `toml:"detail"`
@@ -386,6 +391,10 @@ type mOwedBy struct {
 	Expr *string `toml:"expr"`
 }
 
+type mOpens struct {
+	Expr *string `toml:"expr"`
+}
+
 type mChat struct {
 	Intent *string `toml:"intent"`
 }
@@ -421,6 +430,7 @@ type tasksLoad struct {
 	// survivors are the verbs' survivor predicates, by path, compiled once every layer's properties are read.
 	survivors map[string]ref
 	owed      *ref
+	opens     *ref
 	// detail are the verbs detail.verbs names, checked once every layer's verbs are read.
 	detail []ref
 	// roles are the file that gave each role its property: a later layer's moves it, one file gives it once.
@@ -475,6 +485,10 @@ func (l *tasksLoad) merge(file string, src []byte) Problems {
 	if m.OwedBy != nil {
 		text(s, "owed_by.expr", m.OwedBy.Expr, &l.def.OwedBy)
 		l.owed = &ref{s, "owed_by.expr", l.def.OwedBy}
+	}
+	if m.Opens != nil {
+		text(s, "opens.expr", m.Opens.Expr, &l.def.OpensExpr)
+		l.opens = &ref{s, "opens.expr", l.def.OpensExpr}
 	}
 	if m.Chat != nil {
 		text(s, "chat.intent", m.Chat.Intent, &l.def.ChatIntent)
@@ -754,6 +768,16 @@ func (l *tasksLoad) check(gates *GatesDef) Problems {
 		}
 		l.def.Owed = prog
 	}
+	if r := l.opens; r != nil && strings.TrimSpace(r.name) != "" {
+		prog, err := expr.Compile(r.name, builtin.Env(builtin.OpensSlot, nil))
+		if err != nil {
+			msg, snippet := exprMsg(err)
+			p := r.s.problem(r.path, "%s", msg)
+			p.Snippet = snippet
+			out = append(out, p)
+		}
+		l.def.OpensRule = prog
+	}
 	survivors := SurvivorEnv(l.def)
 	for _, path := range slices.Sorted(maps.Keys(l.survivors)) {
 		r := l.survivors[path]
@@ -811,6 +835,19 @@ func OwedByEnv(d TasksDef) expr.Env {
 	}
 	maps.Copy(env, d.Facts())
 	return env
+}
+
+// Opens says whether an open item that does not wait on you calls for a task, as opens.expr says over its
+// facts; false when the profile has no expression.
+func (d TasksDef) Opens(f task.ItemFacts) (bool, error) {
+	if d.OpensRule == nil {
+		return false, nil
+	}
+	ok, err := d.OpensRule.Holds(builtin.OpensFacts(f))
+	if err != nil {
+		return false, fmt.Errorf("tasks.toml opens.expr: %w", err)
+	}
+	return ok, nil
 }
 
 // ShapingVerbs are d's verbs that shape a task by hand, which task.clarified reads: those whose move has a

@@ -7,6 +7,7 @@ import (
 
 	"github.com/wloophq/wloop/internal/core/tasks/taskstest"
 	"github.com/wloophq/wloop/internal/domain/task"
+	dunit "github.com/wloophq/wloop/internal/domain/unit"
 )
 
 // TestBundledStatesMatchTheBundledProfile keeps the tests' taskstest.BundledStates the bundled tasks.toml.
@@ -24,6 +25,13 @@ func TestBundledStatesMatchTheBundledProfile(t *testing.T) {
 	}
 	if len(d.States) != 8 {
 		t.Errorf("the profile declares %d states; update taskstest.BundledStates", len(d.States))
+	}
+	for _, f := range everyItemFacts() {
+		got, err := fake.Opens(f)
+		want, perr := d.Opens(f)
+		if err != nil || perr != nil || got != want {
+			t.Errorf("opens %+v: the fake %v (%v), the profile %v (%v)", f, got, err, want, perr)
+		}
 	}
 	for _, c := range task.Categories {
 		if got, want := fake.FirstOf(c), d.FirstOf(c); got != want {
@@ -46,4 +54,17 @@ func TestBundledStatesMatchTheBundledProfile(t *testing.T) {
 			}
 		}
 	}
+}
+
+// everyItemFacts are the item facts of every provider the rule may name, in every combination of their flags.
+func everyItemFacts() []task.ItemFacts {
+	var out []task.ItemFacts
+	for _, p := range []dunit.ProviderID{dunit.GitHub, "slack", dunit.Task} {
+		for bits := range 1 << 6 {
+			on := func(i int) bool { return bits&(1<<i) != 0 }
+			out = append(out, task.ItemFacts{UnitProvider: p, UnitFollowed: on(0), Waits: on(1), UnitKey: on(2), RequestedByMe: on(3),
+				AssignedToMe: on(4), Held: on(5)})
+		}
+	}
+	return out
 }

@@ -100,7 +100,7 @@ var (
 	foldPR     = unit.Unit{Provider: unit.GitHub, Key: "acme/api#7"}
 )
 
-// foldRig is the daemon's tasks, gates and workflows over a store, with the bundled profile.
+// foldRig is the daemon's tasks, gates and workflows over a store, with the bundled profile and slackOpensTasks.
 type foldRig struct {
 	*profileRig
 	tasks *coretasks.Service
@@ -111,9 +111,17 @@ type foldRig struct {
 	ask task.ID
 }
 
+// slackOpensTasks is a user tasks.toml whose opens rule gives a Slack item that waits on someone else a task, as
+// the bundled one does elsewhere, for the fixtures of tasks others owe in Slack.
+const slackOpensTasks = `[opens]
+expr = '''
+item.held && item.waits && !item.unit_key ||
+(item.waits || item.unit_key) && (item.requested_by_me || item.assigned_to_me || item.unit_followed)'''
+`
+
 func newFoldRig(t *testing.T) *foldRig {
 	t.Helper()
-	r := &foldRig{profileRig: newProfileRig(t, ""), now: testNow}
+	r := &foldRig{profileRig: newProfileRig(t, slackOpensTasks), now: testNow}
 	r.te.Now = func() time.Time { return r.now }
 	d := r.te.serveTasks(daemon.Deps{}, r.db, r.te.cfg, nil, t.Logf)
 	r.tasks = r.te.tasks
