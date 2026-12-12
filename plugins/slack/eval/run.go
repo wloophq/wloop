@@ -130,6 +130,30 @@ func (o Options) names() map[string]string {
 	return out
 }
 
+// runner is o's runner with its defaults set, and the run's viewer.
+func (o Options) runner() (*runner, extract.Viewer, error) {
+	if o.Label == "" {
+		return nil, extract.Viewer{}, errors.New("no label")
+	}
+	if o.ExtractorTier == "" {
+		o.ExtractorTier = host.TierBalanced
+	}
+	if o.JudgeTier == "" {
+		o.JudgeTier = host.TierFrontier
+	}
+	if o.Jobs < 1 {
+		o.Jobs = 1
+	}
+	if o.Log == nil {
+		o.Log = io.Discard
+	}
+	v, err := o.viewer()
+	if err != nil {
+		return nil, v, err
+	}
+	return &runner{o: o, budget: newBudget(o.MaxUSD), names: o.names()}, v, nil
+}
+
 // fixtureRun is everything one fixture's stages share.
 type fixtureRun struct {
 	f            Fixture
@@ -187,13 +211,18 @@ func (r *runner) precheck(fr fixtureRun) error {
 	if _, err := s.cached(s.key(oracle)); err != nil {
 		return err
 	}
+	return r.precheckLedger(fr)
+}
+
+// precheckLedger refuses when the cached ledger file was produced under another key.
+func (r *runner) precheckLedger(fr fixtureRun) error {
 	p, err := ExtractorPrompt(r.o.Template, fr.in)
 	if err != nil {
 		return err
 	}
 	q := r.extractAsk(fr.in)
 	q.Prompt, q.Schema = p, r.o.Prompts.Schema()
-	s = r.extractorStage(fr)
+	s := r.extractorStage(fr)
 	_, err = s.cached(s.key(q))
 	return err
 }
@@ -231,26 +260,11 @@ func (r *runner) one(ctx context.Context, fr fixtureRun) (Judgment, error) {
 // label's score. It refuses before any call when a cached file has another
 // key, and stops starting calls before the spend would pass MaxUSD.
 func Run(ctx context.Context, o Options) (Report, error) {
-	if o.Label == "" {
-		return Report{}, errors.New("no label")
-	}
-	if o.ExtractorTier == "" {
-		o.ExtractorTier = host.TierFast
-	}
-	if o.JudgeTier == "" {
-		o.JudgeTier = host.TierFrontier
-	}
-	if o.Jobs < 1 {
-		o.Jobs = 1
-	}
-	if o.Log == nil {
-		o.Log = io.Discard
-	}
-	v, err := o.viewer()
+	r, v, err := o.runner()
 	if err != nil {
 		return Report{}, err
 	}
-	r := &runner{o: o, budget: newBudget(o.MaxUSD), names: o.names()}
+	o = r.o
 	var runs []fixtureRun
 	for _, f := range o.selected() {
 		fr, err := r.prepare(f, v)
@@ -270,31 +284,59 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		return Report{}, err
 	}
 
+	var rep Report
+	rep.Judged, rep.Failed, err = r.each(ctx, runs, func(ctx context.Context, fr fixtureRun) (string, error) {
+		j, err := r.one(ctx, fr)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("same_actions=%t severity=%s", j.SameActions, j.Severity), nil
+	})
+	spent, stopped := r.budget.state()
+	rep.SpentUSD = spent
+	if err != nil {
+		return rep, err
+	}
+	if rep.Score, err = WriteScore(o.Out, o.Label); err != nil {
+		return rep, err
+	}
+	fmt.Fprintf(o.Log, "%s: $%.2f spent, %d judged, %d failed\n", o.Label, spent, rep.Judged, rep.Failed)
+	switch {
+	case stopped:
+		return rep, fmt.Errorf("%w ($%.2f of $%.2f spent)", ErrBudget, spent, o.MaxUSD)
+	case rep.Failed > 0:
+		return rep, fmt.Errorf("%d of %d fixtures failed", rep.Failed, len(runs))
+	}
+	return rep, nil
+}
+
+// each runs fn over runs, Jobs at a time, logging each fixture's line or
+// error; a stale cached file stops the run, and is the error each returns.
+func (r *runner) each(ctx context.Context, runs []fixtureRun, fn func(context.Context, fixtureRun) (string, error)) (done, failed int, _ error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var (
-		mu  sync.Mutex
-		rep Report
-		wg  sync.WaitGroup
+		mu sync.Mutex
+		wg sync.WaitGroup
 	)
 	work := make(chan fixtureRun)
-	for range o.Jobs {
+	for range r.o.Jobs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for fr := range work {
-				j, err := r.one(ctx, fr)
+				line, err := fn(ctx, fr)
 				var stale *StaleError
 				if errors.As(err, &stale) {
 					cancel(err)
 				}
 				mu.Lock()
 				if err != nil {
-					rep.Failed++
-					fmt.Fprintf(o.Log, "%s: %v\n", fr.f.ID, err)
+					failed++
+					fmt.Fprintf(r.o.Log, "%s: %v\n", fr.f.ID, err)
 				} else {
-					rep.Judged++
-					fmt.Fprintf(o.Log, "%s: same_actions=%t severity=%s\n", fr.f.ID, j.SameActions, j.Severity)
+					done++
+					fmt.Fprintf(r.o.Log, "%s: %s\n", fr.f.ID, line)
 				}
 				mu.Unlock()
 			}
@@ -311,21 +353,8 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	}
 	close(work)
 	wg.Wait()
-
-	spent, stopped := r.budget.state()
-	rep.SpentUSD = spent
 	if err := context.Cause(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		return rep, err
+		return done, failed, err
 	}
-	if rep.Score, err = WriteScore(o.Out, o.Label); err != nil {
-		return rep, err
-	}
-	fmt.Fprintf(o.Log, "%s: $%.2f spent, %d judged, %d failed\n", o.Label, spent, rep.Judged, rep.Failed)
-	switch {
-	case stopped:
-		return rep, fmt.Errorf("%w ($%.2f of $%.2f spent)", ErrBudget, spent, o.MaxUSD)
-	case rep.Failed > 0:
-		return rep, fmt.Errorf("%d of %d fixtures failed", rep.Failed, len(runs))
-	}
-	return rep, nil
+	return done, failed, nil
 }

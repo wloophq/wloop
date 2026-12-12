@@ -143,7 +143,9 @@ type pend struct {
 	retries        int // every failure after a call, toward the backoff
 	retryAt        time.Time
 	// overCap is set once an escalated call ran over the per-call cap; later calls stay on the base tier.
-	overCap   bool
+	overCap bool
+	// overBase is set once a call on the base tier ran over the per-call cap; later calls run on the fast tier.
+	overBase  bool
 	oksAtFail int64 // Job.oks at the last failure
 }
 
@@ -506,11 +508,14 @@ func (j *Job) process(ctx context.Context, k unit.Unit, p *pend, team, viewer st
 	return outcome{called: true, done: true, ops: n}
 }
 
-// call asks for in's result and records the call. An escalated call that runs over the per-call
-// cap runs again on the base tier, within the daily caps, so the escalation never feeds the breaker
-// on its own.
+// call asks for in's result and records the call. A call that runs over the per-call cap runs
+// again one step down, an escalated one on the base tier and a base one above fast on the fast
+// tier, within the daily caps, so a tier above fast never feeds the breaker on its own.
 func (j *Job) call(ctx context.Context, k unit.Unit, p *pend, in Input, ec config.SlackExtraction, base host.Tier,
 	now time.Time) (Result, outcome) {
+	if p.overBase {
+		base = host.TierFast
+	}
 	tier := base
 	if !p.overCap {
 		tier = TierFor(in, base, ec.EscalateOver())
@@ -529,11 +534,18 @@ func (j *Job) call(ctx context.Context, k unit.Unit, p *pend, in Input, ec confi
 		if err := errors.Join(j.spend(ctx, ec, now, ans), j.Store.DB.Record(ctx, run)); err != nil {
 			return Result{}, outcome{called: true, callErr: callErr, err: err}
 		}
-		if tier == base || !errors.Is(callErr, host.ErrOverBudget) {
+		next := base
+		if tier == base {
+			next = host.TierFast
+		}
+		if tier == next || !errors.Is(callErr, host.ErrOverBudget) {
 			return r, outcome{called: true, callErr: callErr}
 		}
-		j.logf("slack extraction %s: the %s call ran over $%.2f, next on %s", k, tier, ec.MaxCallUSD(), base)
-		p.overCap, tier = true, base
+		j.logf("slack extraction %s: the %s call ran over $%.2f, next on %s", k, tier, ec.MaxCallUSD(), next)
+		if tier == base {
+			p.overBase, base = true, next
+		}
+		p.overCap, tier = true, next
 		if why, err := j.capped(ctx, ec, now); err != nil || why != "" {
 			return Result{}, outcome{err: err}
 		}

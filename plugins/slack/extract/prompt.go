@@ -15,7 +15,7 @@ import (
 )
 
 // MaxPromptWords caps the extraction prompt's template, counted as space-separated words.
-const MaxPromptWords = 5725
+const MaxPromptWords = 6100
 
 // PromptFile, BriefSchemaFile and CitedFile are the extraction's prompt, its brief's schema and the block
 // that holds the cited items, {{ITEMS}}, in the plugin's profile layer. Untrusted text is defused only of the

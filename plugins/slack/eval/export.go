@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,16 @@ type ExportOptions struct {
 	// Before reads the newest n messages of a conversation anchored before a ts; nil exports no context.
 	Before                        func(ctx context.Context, conv, before string, n int) ([]slack.Message, error)
 	ContextMessages, ContextChars int
+	// Targets, when set, are the units exported in place of the window's.
+	Targets []Target
+}
+
+// Target is a unit exported as it stood at At, which is its fixture's now,
+// carrying the expectation the tasks eval scores it against.
+type Target struct {
+	Unit   unit.Unit
+	At     time.Time
+	Expect *Expect
 }
 
 type ExportReport struct {
@@ -47,22 +58,42 @@ func Export(ctx context.Context, o ExportOptions) (ExportReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	units, unsegmented, err := activeUnits(ctx, o, team)
-	if err != nil {
-		return rep, err
+	targets := o.Targets
+	if len(targets) == 0 {
+		units, unsegmented, err := activeUnits(ctx, o, team)
+		if err != nil {
+			return rep, err
+		}
+		rep.Unsegmented = unsegmented
+		for _, u := range units {
+			targets = append(targets, Target{Unit: u})
+		}
 	}
-	rep.Unsegmented = unsegmented
 	names := map[string]string{}
 	if _, err := os.Stat(filepath.Join(o.Out, usersFile)); err == nil {
 		if names, err = loadUsers(filepath.Join(o.Out, usersFile)); err != nil {
 			return rep, err
 		}
 	}
-	for _, u := range units {
-		k, _ := slack.ParseUnit(u)
+	for _, tg := range targets {
+		u := tg.Unit
+		k, err := slack.ParseUnit(u)
+		if err != nil {
+			return rep, err
+		}
 		msgs, err := o.Facts.Messages(ctx, u, "", 0)
 		if err != nil {
 			return rep, fmt.Errorf("messages of %s: %w", u, err)
+		}
+		if !tg.At.IsZero() {
+			msgs = slices.DeleteFunc(msgs, func(m slack.Message) bool {
+				at, ok := tsTime(m.TS)
+				return !ok || at.After(tg.At)
+			})
+			if editedAfter(msgs, tg.At) {
+				rep.Excluded++
+				continue
+			}
 		}
 		if len(msgs) == 0 {
 			continue
@@ -98,6 +129,13 @@ func Export(ctx context.Context, o ExportOptions) (ExportReport, error) {
 			}
 		}
 		f := fixture(u, conv, msgs, names, viewer, o.Now)
+		if !tg.At.IsZero() {
+			f.ID, f.Now = targetID(u, tg.At), tg.At.Format(time.RFC3339Nano)
+			for i := range f.Messages {
+				f.Messages[i].Reactions = nil
+			}
+		}
+		f.Expect = tg.Expect
 		if conv.Kind.DM() {
 			f.FocusTS = msgs[0].TS
 			for _, m := range before {
@@ -218,6 +256,48 @@ func fixtureID(u unit.Unit) string {
 	return "x" + hex.EncodeToString(h[:])[:10]
 }
 
+// LoadTargets reads a JSON-lines file of {"unit": key, "at": RFC3339,
+// "expect": {...}}, one Slack unit per line; blank lines are skipped.
+func LoadTargets(path string) ([]Target, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []Target
+	for n, line := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var row struct {
+			Unit   string  `json:"unit"`
+			At     string  `json:"at"`
+			Expect *Expect `json:"expect"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			return nil, fmt.Errorf("%s:%d: %w", path, n+1, err)
+		}
+		u := unit.Unit{Provider: slack.Provider, Key: row.Unit}
+		if _, err := slack.ParseUnit(u); err != nil {
+			return nil, fmt.Errorf("%s:%d: %w", path, n+1, err)
+		}
+		at, err := time.Parse(time.RFC3339, row.At)
+		if err != nil {
+			return nil, fmt.Errorf("%s:%d: at: %w", path, n+1, err)
+		}
+		out = append(out, Target{Unit: u, At: at, Expect: row.Expect})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: no target", path)
+	}
+	return out, nil
+}
+
+// targetID names a unit cut at a time without its ids.
+func targetID(u unit.Unit, at time.Time) string {
+	h := sha256.Sum256([]byte(u.String() + "@" + at.UTC().Format(time.RFC3339Nano)))
+	return "t" + hex.EncodeToString(h[:])[:10]
+}
+
 func fixture(u unit.Unit, c slack.Conversation, msgs []slack.Message, names map[string]string, viewer string, now time.Time) Fixture {
 	f := Fixture{ID: fixtureID(u), Kind: "thread", Split: SplitHoldout, Now: now.Format(time.RFC3339),
 		ChannelID: c.ID, ChannelName: c.Name, ChannelType: string(c.Kind), Permalink: msgs[0].Permalink}
@@ -234,6 +314,15 @@ func fixture(u unit.Unit, c slack.Conversation, msgs []slack.Message, names map[
 		f.Kind = "mention"
 	}
 	return f
+}
+
+// editedAfter says whether a message of msgs was edited after at: the store
+// keeps only its latest text, which the conversation did not show at at.
+func editedAfter(msgs []slack.Message, at time.Time) bool {
+	return slices.ContainsFunc(msgs, func(m slack.Message) bool {
+		t, ok := tsTime(m.EditedTS)
+		return ok && t.After(at)
+	})
 }
 
 func fixtureMessage(m slack.Message, names map[string]string) Message {

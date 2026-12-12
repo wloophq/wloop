@@ -287,6 +287,15 @@ func TestAFailedAskComesBackAsAnErrorAndThePluginLives(t *testing.T) {
 	}
 }
 
+func TestAnAskOverItsBudgetSaysSoAcrossTheWire(t *testing.T) {
+	rec := &recorder{askErr: fmt.Errorf("%w: claude: Reached maximum budget ($0.3)", source.ErrOverBudget)}
+	c := sourcetest.Launch(t, "pulls", tooler{sourcetest.NewStub()}, rec.host())
+	_, err := c.CallTool(t.Context(), source.ToolCall{Tool: "pull_read", Args: json.RawMessage(`{}`), Session: "s-1", Turn: "t-1"})
+	if !errors.Is(err, source.ErrOverBudget) || errors.Is(err, source.ErrNoAnswer) || strings.Count(err.Error(), source.ErrOverBudget.Error()) != 1 || !strings.Contains(err.Error(), "Reached maximum budget") {
+		t.Fatalf("err %v, want the host's over-budget answer to reach the plugin and come back", err)
+	}
+}
+
 func TestBrokerCallbackReachesTheHost(t *testing.T) {
 	rec := &recorder{}
 	c := sourcetest.Launch(t, "pulls", tooler{sourcetest.NewStub()}, rec.host())

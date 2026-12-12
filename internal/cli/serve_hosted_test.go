@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,4 +96,20 @@ func TestAPluginsAskIsMeteredUnderTheScopeItNames(t *testing.T) {
 		}
 	}
 	t.Fatalf("no job:extract:slack scope in %+v", reg.Totals())
+}
+
+type overBudgetAsker struct{}
+
+func (overBudgetAsker) Ask(context.Context, turns.Ask) (turns.Answer, error) {
+	return turns.Answer{}, fmt.Errorf("%w: claude: Reached maximum budget ($0.3)", turns.ErrOverBudget)
+}
+
+func TestAPluginsAskOverItsBudgetFailsWithTheProtocolsError(t *testing.T) {
+	cfg := config.Config{Agent: "fake"}
+	e := &Env{StateDir: t.TempDir(), LoadConfig: func() (config.Config, error) { return cfg, nil },
+		Agents: map[string]turns.Agent{"fake": askOnlyAgent{asker: overBudgetAsker{}}}}
+	_, err := e.pluginAsk("slack")(context.Background(), src.AskRequest{Prompt: "p", MaxCostUSD: 0.3})
+	if !errors.Is(err, src.ErrOverBudget) || err.Error() != "the call ran over its budget: claude: Reached maximum budget ($0.3)" {
+		t.Fatalf("err %v, want src.ErrOverBudget with the agent's reason once", err)
+	}
 }

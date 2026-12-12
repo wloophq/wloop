@@ -22,7 +22,7 @@ import (
 type Hosted struct {
 	Items ItemLedger
 	// Ask asks the host's agent; an answer over its cost cap fails with
-	// turns.ErrOverBudget.
+	// src.ErrOverBudget.
 	Ask func(ctx context.Context, req src.AskRequest) (src.AskResult, error)
 	// Profile reads path in the plugin's profile layer.
 	Profile func(ctx context.Context, path string) ([]byte, error)

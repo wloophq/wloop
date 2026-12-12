@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/wloophq/wloop/internal/adapter/store/sqlite"
 	"github.com/wloophq/wloop/internal/config"
@@ -153,7 +151,7 @@ func (e *Env) pluginAsk(id string) func(ctx context.Context, req src.AskRequest)
 		case errors.Is(err, turns.ErrUnfit):
 			return src.AskResult{}, fmt.Errorf("%w: %v", src.ErrUnfit, err)
 		case errors.Is(err, turns.ErrOverBudget):
-			return src.AskResult{}, status.Error(codes.ResourceExhausted, err.Error())
+			return src.AskResult{}, fmt.Errorf("%w: %s", src.ErrOverBudget, strings.TrimPrefix(err.Error(), turns.ErrOverBudget.Error()+": "))
 		case err != nil:
 			return src.AskResult{}, err
 		}

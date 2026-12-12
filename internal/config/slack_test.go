@@ -5,12 +5,7 @@ import (
 	"time"
 )
 
-func TestSlackExtractionDefaults(t *testing.T) {
-	e := loadRaw(t, ``).Slack.Extraction
-	if !e.On() || e.TierName() != "fast" || e.LanguageName() != "English" || e.MaxCallUSD() != 0.10 || e.MaxDayUSD() != 3.0 ||
-		e.MaxDayCalls() != 500 || e.QuietFor() != 90*time.Second || e.MaxWaitFor() != 10*time.Minute || e.Window() != 40000 || e.GiveUpAfter() != 3 {
-		t.Fatalf("defaults %+v", e)
-	}
+func TestItemsHeatDefault(t *testing.T) {
 	if w := loadRaw(t, ``).Items.Heat.WarmFor; w != 0 {
 		t.Fatalf("warm_for default %v", w)
 	}
@@ -33,8 +28,8 @@ max_failures = 5
 warm_for = "2d"
 `)
 	e := c.Slack.Extraction
-	if e.On() || e.TierName() != "balanced" || e.LanguageName() != "Portuguese" || e.MaxCallUSD() != 0.2 || e.MaxDayUSD() != 1 ||
-		e.MaxDayCalls() != 50 || e.QuietFor() != 30*time.Second || e.MaxWaitFor() != 5*time.Minute || e.Window() != 1000 || e.GiveUpAfter() != 5 {
+	if e.Enabled == nil || *e.Enabled || e.Tier != "balanced" || e.Language != "Portuguese" || e.PerCallUSD != 0.2 || e.PerDayUSD != 1 ||
+		e.PerDay != 50 || time.Duration(e.Quiet) != 30*time.Second || time.Duration(e.MaxWait) != 5*time.Minute || e.WindowChars != 1000 || e.MaxFailures != 5 {
 		t.Fatalf("parsed %+v", e)
 	}
 	if time.Duration(c.Items.Heat.WarmFor) != 48*time.Hour {
@@ -82,20 +77,5 @@ func TestSlackPlacementExampleLoads(t *testing.T) {
 	m := loadRaw(t, slackPlacement).PlacementMap()
 	if len(m.Rules) != 3 || !m.Rules[0].Shared || m.Rules[2].Match != "slack:#eng-*" {
 		t.Fatalf("%+v", m)
-	}
-}
-
-func TestSlackExtractionContextAndEscalation(t *testing.T) {
-	e := loadRaw(t, ``).Slack.Extraction
-	if e.ContextN() != 10 || e.ContextBudget() != 4000 || e.EscalateOver() != 0 {
-		t.Fatalf("defaults %d %d %d", e.ContextN(), e.ContextBudget(), e.EscalateOver())
-	}
-	e = loadRaw(t, `plugins.slack = {extraction = {context_messages = 3, context_chars = 900, escalate_over_chars = 6000}}`).Slack.Extraction
-	if e.ContextN() != 3 || e.ContextBudget() != 900 || e.EscalateOver() != 6000 {
-		t.Fatalf("set %d %d %d", e.ContextN(), e.ContextBudget(), e.EscalateOver())
-	}
-	e = loadRaw(t, `plugins.slack = {extraction = {context_messages = -1, context_chars = -1, escalate_over_chars = -1}}`).Slack.Extraction
-	if e.ContextN() != 0 || e.ContextBudget() != 0 || e.EscalateOver() != 0 {
-		t.Fatalf("off %d %d %d", e.ContextN(), e.ContextBudget(), e.EscalateOver())
 	}
 }

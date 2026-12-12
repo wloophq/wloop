@@ -79,11 +79,12 @@ func (s Slack) Port() int { return cmp.Or(s.RedirectPort, DefaultSlackRedirectPo
 
 func (s Slack) Service() string { return cmp.Or(s.KeychainService, brand.StateDir()+"-slack") }
 
-// SlackExtraction sets the extraction job; a zero value keeps its default.
+// SlackExtraction is the extraction job's section as the host reads it; the Slack plugin's own
+// config package applies its defaults.
 type SlackExtraction struct {
 	// Enabled nil is on.
 	Enabled *bool `json:"enabled,omitempty"`
-	// Tier is fast, balanced or frontier; empty is fast.
+	// Tier is fast, balanced or frontier.
 	Tier       string  `json:"tier,omitempty"`
 	Language   string  `json:"language,omitempty"`
 	PerCallUSD float64 `json:"per_call_usd,omitempty"`
@@ -101,36 +102,6 @@ type SlackExtraction struct {
 	// EscalateOverChars sends a unit whose rendered conversation is longer to the frontier tier; 0 or -1 is off.
 	EscalateOverChars int `json:"escalate_over_chars,omitempty"`
 }
-
-func (e SlackExtraction) On() bool { return e.Enabled == nil || *e.Enabled }
-
-func (e SlackExtraction) TierName() string { return cmp.Or(e.Tier, "fast") }
-
-func (e SlackExtraction) LanguageName() string { return cmp.Or(e.Language, "English") }
-
-func (e SlackExtraction) MaxCallUSD() float64 { return cmp.Or(e.PerCallUSD, 0.10) }
-
-func (e SlackExtraction) MaxDayUSD() float64 { return cmp.Or(e.PerDayUSD, 3.0) }
-
-func (e SlackExtraction) MaxDayCalls() int { return cmp.Or(e.PerDay, 500) }
-
-func (e SlackExtraction) QuietFor() time.Duration {
-	return cmp.Or(time.Duration(e.Quiet), 90*time.Second)
-}
-
-func (e SlackExtraction) MaxWaitFor() time.Duration {
-	return cmp.Or(time.Duration(e.MaxWait), 10*time.Minute)
-}
-
-func (e SlackExtraction) Window() int { return cmp.Or(e.WindowChars, 40000) }
-
-func (e SlackExtraction) GiveUpAfter() int { return cmp.Or(e.MaxFailures, 3) }
-
-func (e SlackExtraction) ContextN() int { return max(cmp.Or(e.ContextMessages, 10), 0) }
-
-func (e SlackExtraction) ContextBudget() int { return max(cmp.Or(e.ContextChars, 4000), 0) }
-
-func (e SlackExtraction) EscalateOver() int { return max(e.EscalateOverChars, 0) }
 
 // Items holds the items ledger's settings.
 type Items struct {

@@ -47,6 +47,15 @@ type Fixture struct {
 	// Context are the messages before a DM segment, shown to the extractor only, read only.
 	Context  []Message `json:"context,omitempty"`
 	Messages []Message `json:"messages"`
+	// Expect is what the tasks eval scores the extraction against; nil leaves the fixture out of it.
+	Expect *Expect `json:"expect,omitempty"`
+}
+
+// Expect says whether the conversation, as it stands at the fixture's now,
+// asks something of the viewer; Class names why, for the score's breakdown.
+type Expect struct {
+	Task  bool   `json:"task"`
+	Class string `json:"class,omitempty"`
 }
 
 type Message struct {

@@ -5,13 +5,9 @@ package host
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/wloophq/wloop/pkg/plugin"
 	src "github.com/wloophq/wloop/pkg/plugin/source"
@@ -69,7 +65,7 @@ var (
 	// ErrUnfit is an answer that is not JSON fitting the schema.
 	ErrUnfit = src.ErrUnfit
 	// ErrOverBudget is a call that ran over its cost cap.
-	ErrOverBudget = errors.New("the call ran over its budget")
+	ErrOverBudget = src.ErrOverBudget
 	// ErrUnavailable is an agent or a host that cannot answer now.
 	ErrUnavailable = src.ErrUnavailable
 )
@@ -84,7 +80,7 @@ type Asker interface {
 type Broker struct{ Host src.Host }
 
 // Ask asks the host's agent; a call over its cost cap fails with
-// ErrOverBudget, which the host says as ResourceExhausted.
+// ErrOverBudget.
 func (b Broker) Ask(ctx context.Context, a Ask) (Answer, error) {
 	if b.Host.Services == nil {
 		return Answer{}, src.ErrUnsupported
@@ -97,9 +93,6 @@ func (b Broker) Ask(ctx context.Context, a Ask) (Answer, error) {
 		req.Schema = json.RawMessage(a.Schema)
 	}
 	res, err := b.Host.Services.Ask(ctx, req)
-	if status.Code(err) == codes.ResourceExhausted {
-		return Answer{}, fmt.Errorf("%w: %v", ErrOverBudget, err)
-	}
 	if err != nil {
 		return Answer{}, err
 	}
