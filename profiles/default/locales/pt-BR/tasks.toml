@@ -150,3 +150,6 @@ withdrawn = "retirado"
 active = "ativa"
 dormant = "dormente"
 closed = "fechada"
+
+[derived]
+title = '{{.first}}{{if .more}} (+{{.more}} mais){{end}}'

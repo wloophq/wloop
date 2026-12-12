@@ -102,11 +102,16 @@ type Profile interface {
 	PropOf(r Role) (name string, values []string)
 }
 
-// Rules are the profile as Reconcile reads it: Profile, and whether an open item that does not wait on Me calls
-// for a task.
+// Rules are the profile as Reconcile reads it: Profile, whether an open item that does not wait on Me calls for
+// a task, whether the items of a provider's units are asks of their unit's one task, and the title of a
+// derived task.
 type Rules interface {
 	Profile
 	Opens(f ItemFacts) (bool, error)
+	// UnitTask says that every item of a unit of p that its plugin keys on nothing is an ask of the unit's one task.
+	UnitTask(p unit.ProviderID) bool
+	// AsksTitle is the title of a derived task whose oldest ask is summarized first, holding more other asks.
+	AsksTitle(first string, more int) (string, error)
 }
 
 // ItemFacts are what Rules.Opens reads of an open item that does not wait on Me, on the unit Reconcile runs on.

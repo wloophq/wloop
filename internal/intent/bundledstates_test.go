@@ -33,6 +33,18 @@ func TestBundledStatesMatchTheBundledProfile(t *testing.T) {
 			t.Errorf("opens %+v: the fake %v (%v), the profile %v (%v)", f, got, err, want, perr)
 		}
 	}
+	for _, p := range []dunit.ProviderID{dunit.GitHub, "slack", dunit.Task} {
+		if fake.UnitTask(p) != d.UnitTask(p) {
+			t.Errorf("unit_task of %s: the fake %v, the profile %v", p, fake.UnitTask(p), d.UnitTask(p))
+		}
+	}
+	for _, more := range []int{0, 1, 3} {
+		got, err := fake.AsksTitle("answer it", more)
+		want, perr := d.AsksTitle("answer it", more)
+		if err != nil || perr != nil || got != want {
+			t.Errorf("the title over %d more: the fake %q (%v), the profile %q (%v)", more, got, err, want, perr)
+		}
+	}
 	for _, c := range task.Categories {
 		if got, want := fake.FirstOf(c), d.FirstOf(c); got != want {
 			t.Errorf("FirstOf(%s): the fake %q, the profile %q", c, got, want)

@@ -187,6 +187,19 @@ item.unit_provider != "slack" && (
   (item.waits || item.unit_key) && (item.requested_by_me || item.assigned_to_me || item.unit_followed)
 )'''
 
+# The providers every item of whose units is an ask of the unit's one task:
+# a Slack thread or DM topic with several asks of you is one task holding
+# them all, as a pull request is. The items of any other provider are each
+# their own task, unless their plugin keys them, as GitHub keys a pull
+# request's on the pull request.
+[unit_task]
+providers = ["slack"]
+
+# The title of a task the loop derives from items: .first is the summary of
+# its oldest ask, .more how many other asks it holds.
+[derived]
+title = '{{.first}}{{if .more}} (+{{.more}} more){{end}}'
+
 # The verbs. A verb's label is its button; its summary, one line on what
 # pressing it does, is the button's tooltip; input is the question a verb
 # that asks for a value puts first. from are the states a verb takes a

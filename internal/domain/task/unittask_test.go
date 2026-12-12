@@ -1,0 +1,180 @@
+package task_test
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/wloophq/wloop/internal/domain/items"
+	"github.com/wloophq/wloop/internal/domain/task"
+	"github.com/wloophq/wloop/internal/domain/unit"
+)
+
+var (
+	sameChannel = unit.Unit{Provider: "slack", Key: "T1/C1/3.3"}
+	segA        = unit.Unit{Provider: "slack", Key: "T1/D9/seg/a1"}
+	segB        = unit.Unit{Provider: "slack", Key: "T1/D9/seg/b2"}
+	threadTask  = task.DerivedID(askThread, askThread.String())
+)
+
+// perItem is the bundled profile with no provider whose items share their unit's task.
+type perItem struct{ bundledStates }
+
+func (perItem) UnitTask(unit.ProviderID) bool { return false }
+
+func createdAt(at time.Time) func(*items.Item) { return func(it *items.Item) { it.CreatedAt = at } }
+
+func resolvedAt(at time.Time) func(*items.Item) {
+	return func(it *items.Item) { it.State, it.UpdatedAt = "resolved", at }
+}
+
+// perItemTask is the task one Slack item opened before a conversation was one task.
+func perItemTask(u unit.Unit, id string, created time.Time) task.Task {
+	return task.Task{ID: task.DerivedID(u, id), State: "inbox", Category: task.CategoryInbox, Title: "do " + id, Units: []unit.Unit{u},
+		Items: []task.ItemRef{ref(u, id)}, Origin: task.OriginDerived, Created: created, Updated: created, OpenChanged: created}
+}
+
+func openOf(es []task.Task) []task.Task {
+	return slices.DeleteFunc(slices.Clone(es), func(e task.Task) bool { return !e.Open() })
+}
+
+func TestASlackConversationWithTwoAsksOfMeIsOneTaskHoldingBoth(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1"), slackItem(askThread, "s2", createdAt(now.Add(-time.Minute)))}
+	e := only(t, reconcile(t, onUnit(askThread), its, nil, now))
+	if e.ID != threadTask || e.Category != task.CategoryInbox || !slices.Equal(e.Items, []task.ItemRef{ref(askThread, "s1"), ref(askThread, "s2")}) {
+		t.Fatalf("task %+v", e)
+	}
+	if e.Title != "do s1 (+1 more)" {
+		t.Errorf("title %q, want the oldest ask's and how many more", e.Title)
+	}
+	if cs := reconciled(t, onUnit(askThread), its, me, []task.Task{e}, bundled, now.Add(time.Minute)); len(cs) != 0 {
+		t.Fatalf("a second sync changed %+v", cs)
+	}
+}
+
+func TestAConversationsTaskStaysOpenWhileAnAskWaitsAndClosesWithTheLast(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1"), slackItem(askThread, "s2", createdAt(now.Add(-time.Minute)))}
+	es := reconcile(t, onUnit(askThread, followed), its, nil, now)
+	its[0] = slackItem(askThread, "s1", resolvedAt(now.Add(time.Minute)))
+	es = reconcile(t, onUnit(askThread, followed), its, es, now.Add(2*time.Minute))
+	e := only(t, es)
+	if !e.Open() || !slices.Equal(e.Items, []task.ItemRef{ref(askThread, "s2")}) || !slices.Equal(e.Resolved, []task.ItemRef{ref(askThread, "s1")}) {
+		t.Fatalf("one ask still waits: %+v", e)
+	}
+	if e.Title != "do s2" {
+		t.Errorf("title %q, want the ask left", e.Title)
+	}
+	its[1] = slackItem(askThread, "s2", resolvedAt(now.Add(3*time.Minute)))
+	e = only(t, reconcile(t, onUnit(askThread, followed), its, es, now.Add(4*time.Minute)))
+	if e.Category != task.CategoryDone || len(e.Items) != 0 || len(e.Resolved) != 2 {
+		t.Fatalf("the last ask resolved: %+v", e)
+	}
+}
+
+func TestAnAskThatNoLongerWaitsOnMeClosesTheConversationsTask(t *testing.T) {
+	es := reconcile(t, onUnit(askThread, followed), []items.Item{slackItem(askThread, "s1")}, nil, now)
+	handedOn := slackItem(askThread, "s1", func(it *items.Item) { it.WaitingOn = []items.Person{bob} })
+	e := only(t, reconcile(t, onUnit(askThread, followed), []items.Item{handedOn}, es, now.Add(time.Hour)))
+	if e.Category != task.CategoryDone || len(e.Items) != 0 {
+		t.Fatalf("the ask now waits on Bob: %+v", e)
+	}
+}
+
+func TestAThreadInAChannelIDoNotFollowKeepsItsTask(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1"), slackItem(askThread, "s2")}
+	es := reconcile(t, onUnit(askThread, unfollowed), its, nil, now)
+	its[0] = slackItem(askThread, "s1", resolvedAt(now.Add(time.Minute)))
+	if e := only(t, reconcile(t, onUnit(askThread, unfollowed), its, es, now.Add(time.Minute))); !e.Open() {
+		t.Fatalf("an ask still waits in a channel I do not follow: %+v", e)
+	}
+	its[1] = slackItem(askThread, "s2", resolvedAt(now.Add(2*time.Minute)))
+	es = reconcile(t, onUnit(askThread, unfollowed), its, es, now.Add(2*time.Minute))
+	e := only(t, es)
+	if e.Category != task.CategoryDone || !e.Prop(task.PropUnfollowed).Time.IsZero() {
+		t.Fatalf("its asks resolved: %+v, want done, never dropped as unfollowed", e)
+	}
+	its = append(its, slackItem(askThread, "s3", createdAt(now.Add(3*time.Minute))))
+	e = only(t, reconcile(t, onUnit(askThread, unfollowed), its, es, now.Add(3*time.Minute)))
+	if e.ID != threadTask || e.Category != task.CategoryReady || !slices.Equal(e.Items, []task.ItemRef{ref(askThread, "s3")}) {
+		t.Fatalf("a new ask of me in the thread: %+v", e)
+	}
+}
+
+func TestEachThreadAndDirectMessageSegmentIsItsOwnTask(t *testing.T) {
+	var es []task.Task
+	for _, u := range []unit.Unit{askThread, sameChannel, segA, segB} {
+		es = reconcile(t, onUnit(u), []items.Item{slackItem(u, "s1"), slackItem(u, "s2")}, es, now)
+	}
+	if len(es) != 4 {
+		t.Fatalf("%d tasks, want one per thread and segment: %+v", len(es), es)
+	}
+	for _, e := range es {
+		if len(e.Items) != 2 || len(e.Units) != 1 || e.Items[0].Unit != e.Units[0] || e.ID != task.DerivedID(e.Units[0], e.Units[0].String()) {
+			t.Errorf("task %+v", e)
+		}
+	}
+}
+
+func TestPerItemTasksOfAConversationFoldIntoTheOldestOnSync(t *testing.T) {
+	older, newer := perItemTask(askThread, "s1", now.Add(-3*time.Hour)), perItemTask(askThread, "s2", now.Add(-2*time.Hour))
+	its := []items.Item{slackItem(askThread, "s1"), slackItem(askThread, "s2")}
+	es := reconcile(t, onUnit(askThread), its, []task.Task{newer, older}, now)
+	open := only(t, openOf(es))
+	if open.ID != older.ID || !slices.Equal(open.Items, []task.ItemRef{ref(askThread, "s1"), ref(askThread, "s2")}) {
+		t.Fatalf("the oldest task takes every ask: %+v", es)
+	}
+	gone := es[slices.IndexFunc(es, func(e task.Task) bool { return e.ID == newer.ID })]
+	if gone.Category != task.CategoryDone || len(gone.Items)+len(gone.Resolved) != 0 {
+		t.Fatalf("the task that gave its ask away: %+v", gone)
+	}
+	if cs := reconciled(t, onUnit(askThread), its, me, es, bundled, now.Add(time.Minute)); len(cs) != 0 {
+		t.Fatalf("a second sync changed %+v", cs)
+	}
+}
+
+func TestATaskIShapedTakesTheConversationsAsksAndKeepsItsState(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1"), slackItem(askThread, "s2")}
+	older := perItemTask(askThread, "s1", now.Add(-3*time.Hour))
+	clarified := perItemTask(askThread, "s2", now.Add(-2*time.Hour))
+	clarified.State, clarified.Category = "next", task.CategoryReady
+	snoozed := perItemTask(askThread, "s2", now.Add(-2*time.Hour))
+	snoozed.Asleep = true
+	merged := survivor(clarified.ID, "t-00000000000000m1", []unit.Unit{askThread, pr}, []task.ItemRef{ref(askThread, "s2"), ref(pr, "gh:review")}, nil)
+	for name, shaped := range map[string]task.Task{"clarified": clarified, "snoozed": snoozed, "merged": merged} {
+		es := reconcile(t, onUnit(askThread), its, []task.Task{older, shaped}, now)
+		open := only(t, openOf(es))
+		if open.ID != shaped.ID || open.State != shaped.State || open.Asleep != shaped.Asleep || !slices.Contains(open.Items, ref(askThread, "s1")) ||
+			!slices.Contains(open.Items, ref(askThread, "s2")) {
+			t.Errorf("%s: %+v", name, es)
+		}
+	}
+}
+
+func TestATaskIDroppedKeepsItsAskWhenTheConversationFolds(t *testing.T) {
+	dropped := perItemTask(askThread, "s1", now.Add(-3*time.Hour))
+	dropped.State, dropped.Category = "trash", task.CategoryDropped
+	open := perItemTask(askThread, "s2", now.Add(-2*time.Hour))
+	cs := reconciled(t, onUnit(askThread), []items.Item{slackItem(askThread, "s1"), slackItem(askThread, "s2")}, me, []task.Task{dropped, open}, bundled, now)
+	if len(cs) != 0 {
+		t.Fatalf("the ask I threw away came back: %+v", cs)
+	}
+}
+
+func TestANewAskOfAConversationGoesToTheTaskHoldingItsOthers(t *testing.T) {
+	done := perItemTask(askThread, "s1", now.Add(-3*time.Hour))
+	done.State, done.Category, done.Items, done.Resolved = "done", task.CategoryDone, nil, []task.ItemRef{ref(askThread, "s1")}
+	open := perItemTask(askThread, "s2", now.Add(-2*time.Hour))
+	its := []items.Item{slackItem(askThread, "s1", resolved), slackItem(askThread, "s2"), slackItem(askThread, "s3")}
+	cs := reconciled(t, onUnit(askThread), its, me, []task.Task{done, open}, bundled, now)
+	if len(cs) != 1 || cs[0].Task.ID != open.ID || !slices.Equal(cs[0].Task.Items, []task.ItemRef{ref(askThread, "s2"), ref(askThread, "s3")}) {
+		t.Fatalf("changes %+v", cs)
+	}
+}
+
+func TestAProfileThatGroupsNoProviderKeepsOneTaskPerSlackAsk(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1"), slackItem(askThread, "s2")}
+	es := apply(nil, reconciled(t, onUnit(askThread, unfollowed), its, me, nil, perItem{}, now))
+	if len(es) != 2 || es[0].ID != task.DerivedID(askThread, "s1") || es[1].ID != task.DerivedID(askThread, "s2") {
+		t.Fatalf("tasks %+v", es)
+	}
+}

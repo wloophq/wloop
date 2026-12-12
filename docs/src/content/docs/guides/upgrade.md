@@ -103,6 +103,8 @@ A reply that names no `send` takes its verb's `send` in `tasks.toml`, which the 
 
 In Slack, only an item that waits on you opens a task: one you requested, are assigned or that sits in a thread you follow or a DM, and waits on someone else, stays in the brief, and the daemon moves a task it opened before, none of whose items waits on you, to Done on its first sync. Which items open a task is `[opens] expr` in `tasks.toml`; write your own there to bring the old rule back, such as the bundled expression without its `item.unit_provider != "slack"` term.
 
+A Slack conversation is one task, holding every ask of it that waits on you. The first sync after the upgrade folds the tasks one per item made before: each conversation's asks go to one of its open tasks, the one you shaped (moved out of the Inbox, snoozed or merged) first, else the oldest, which keeps its state, star, snooze and notes, is marked changed and takes the title `derived.title` words; the others give their asks away and move to Done, and one an open draft or decision holds waits until you decide it. No ask is lost, and a task you dropped stays dropped with its asks, as does a new ask of a conversation whose only task you dropped. `[unit_task] providers = []` in your `tasks.toml` keeps one task per Slack item.
+
 Each plugin's settings live in its `[plugins.<id>]` table, and each old key fails at load naming its new one:
 
 - `[github]` is `[plugins.github]` and `[slack]` is `[plugins.slack]`, key for key;

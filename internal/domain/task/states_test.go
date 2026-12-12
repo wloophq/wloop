@@ -1,11 +1,13 @@
 package task_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
+	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
 // bundled are the bundled profile's states, in its order.
@@ -61,6 +63,17 @@ func (bundledStates) PropOf(r task.Role) (string, []string) {
 func (bundledStates) Opens(f task.ItemFacts) (bool, error) {
 	return f.UnitProvider != "slack" && (f.Held && f.Waits && !f.UnitKey ||
 		(f.Waits || f.UnitKey) && (f.RequestedByMe || f.AssignedToMe || f.UnitFollowed)), nil
+}
+
+// UnitTask is the bundled unit_task.providers.
+func (bundledStates) UnitTask(p unit.ProviderID) bool { return p == "slack" }
+
+// AsksTitle is the bundled derived.title.
+func (bundledStates) AsksTitle(first string, more int) (string, error) {
+	if more == 0 {
+		return first, nil
+	}
+	return fmt.Sprintf("%s (+%d more)", first, more), nil
 }
 
 func must[T any](t *testing.T, v T, err error) T {

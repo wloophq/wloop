@@ -1,6 +1,7 @@
 package intent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/wloophq/wloop/internal/domain/duration"
@@ -16,6 +18,7 @@ import (
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
 	"github.com/wloophq/wloop/internal/domain/turn"
+	dunit "github.com/wloophq/wloop/internal/domain/unit"
 	"github.com/wloophq/wloop/internal/domain/workflow"
 	"github.com/wloophq/wloop/internal/intent/builtin"
 	"github.com/wloophq/wloop/internal/intent/expr"
@@ -71,6 +74,12 @@ type TasksDef struct {
 	// the profile has none.
 	OpensExpr string
 	OpensRule *expr.Program
+	// UnitTaskProviders are unit_task.providers: the providers whose units' items are asks of their unit's one
+	// task.
+	UnitTaskProviders []string
+	// AsksTitleText is derived.title as written; AsksTitleTmpl is it parsed, nil when the profile has none.
+	AsksTitleText string
+	AsksTitleTmpl *template.Template
 	// ChatIntent is the intent of the turn a chat message starts on a task with no live session.
 	ChatIntent string
 	// ChatAt is where the layer that set ChatIntent sets it.
@@ -350,6 +359,8 @@ type mTasks struct {
 	States           map[string]mState    `toml:"states"`
 	OwedBy           *mOwedBy             `toml:"owed_by"`
 	Opens            *mOpens              `toml:"opens"`
+	UnitTask         *mUnitTask           `toml:"unit_task"`
+	Derived          *mDerived            `toml:"derived"`
 	Chat             *mChat               `toml:"chat"`
 	Attribution      *mAttribution        `toml:"attribution"`
 	Detail           *mDetail             `toml:"detail"`
@@ -393,6 +404,14 @@ type mOwedBy struct {
 
 type mOpens struct {
 	Expr *string `toml:"expr"`
+}
+
+type mUnitTask struct {
+	Providers []string `toml:"providers"`
+}
+
+type mDerived struct {
+	Title *string `toml:"title"`
 }
 
 type mChat struct {
@@ -490,6 +509,12 @@ func (l *tasksLoad) merge(file string, src []byte) Problems {
 		text(s, "opens.expr", m.Opens.Expr, &l.def.OpensExpr)
 		l.opens = &ref{s, "opens.expr", l.def.OpensExpr}
 	}
+	if m.UnitTask != nil && m.UnitTask.Providers != nil {
+		l.def.UnitTaskProviders = slices.Clone(m.UnitTask.Providers)
+	}
+	if m.Derived != nil && m.Derived.Title != nil {
+		l.mergeAsksTitle(s, *m.Derived.Title)
+	}
 	if m.Chat != nil {
 		text(s, "chat.intent", m.Chat.Intent, &l.def.ChatIntent)
 		if m.Chat.Intent != nil {
@@ -526,6 +551,23 @@ func (l *tasksLoad) merge(file string, src []byte) Problems {
 	}
 	s.addGrammar(grammar(builtin.SurfaceTasks, src))
 	return s.problems
+}
+
+// mergeAsksTitle parses src as derived.title and renders it once over a sample, so a title that cannot render
+// fails at load.
+func (l *tasksLoad) mergeAsksTitle(s *sheet, src string) {
+	const path = "derived.title"
+	if strings.TrimSpace(src) == "" {
+		s.add(path, "is required")
+		return
+	}
+	tmpl, err := ActionText(s.textFuncs(), path, src, map[string]any{"first": "answer the question", "more": 2})
+	if err != nil {
+		_, msg := templateMsg(path, err)
+		s.add(path, "%s", msg)
+		return
+	}
+	l.def.AsksTitleText, l.def.AsksTitleTmpl = src, tmpl
 }
 
 func (l *tasksLoad) mergeProps(s *sheet, props map[string]mProp) {
@@ -848,6 +890,24 @@ func (d TasksDef) Opens(f task.ItemFacts) (bool, error) {
 		return false, fmt.Errorf("tasks.toml opens.expr: %w", err)
 	}
 	return ok, nil
+}
+
+// UnitTask says whether the items of p's units are asks of their unit's one task: unit_task.providers names p.
+func (d TasksDef) UnitTask(p dunit.ProviderID) bool {
+	return slices.Contains(d.UnitTaskProviders, string(p))
+}
+
+// AsksTitle is derived.title over first, the summary of a task's oldest ask, and more, how many other asks it
+// holds; first when the profile has none or it renders empty.
+func (d TasksDef) AsksTitle(first string, more int) (string, error) {
+	if d.AsksTitleTmpl == nil {
+		return first, nil
+	}
+	var b strings.Builder
+	if err := d.AsksTitleTmpl.Execute(&b, map[string]any{"first": first, "more": more}); err != nil {
+		return "", fmt.Errorf("tasks.toml derived.title: %w", err)
+	}
+	return cmp.Or(strings.TrimSpace(b.String()), first), nil
 }
 
 // ShapingVerbs are d's verbs that shape a task by hand, which task.clarified reads: those whose move has a

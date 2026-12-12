@@ -43,6 +43,17 @@
       },
       "type": "array"
     },
+    "derived": {
+      "additionalProperties": false,
+      "description": "The tasks the loop derives from items.",
+      "properties": {
+        "title": {
+          "description": "The title of a derived task that holds the asks of one key of its unit alone, over `.first`, the summary of its oldest ask, and `.more`, how many other asks it holds; the summary alone when it renders empty. A task you merged keeps its title.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "detail": {
       "additionalProperties": false,
       "description": "What a task's detail panel offers.",
@@ -194,6 +205,20 @@
         "type": "object"
       },
       "description": "The states a task takes, by name, in the order the file declares them, a user layer's new ones after the bundled; clients list them in this order, and a task proposed in a category takes the first state of it.",
+      "type": "object"
+    },
+    "unit_task": {
+      "additionalProperties": false,
+      "description": "Which items are asks of their unit's one task.",
+      "properties": {
+        "providers": {
+          "description": "The providers, such as slack, every item of whose units, unless its plugin keys it itself, is an ask of the unit's one task, as a pull request's are: a conversation with several asks of you is one task holding them all. Each item of any other provider is its own task. A user layer's list replaces the one below it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "verbs": {

@@ -486,14 +486,16 @@ func (v7Facts) UnitFacts(_ context.Context, u unit.Unit) (task.UnitFacts, bool, 
 	return task.UnitFacts{Unit: u, Cares: true, Kind: "thread"}, true, nil
 }
 
-// v7Opens are the bundled states with an opens rule that gives a Slack item waiting on others a task, as the
-// release this migration shipped in did.
+// v7Opens are the bundled states with an opens rule that gives a Slack item waiting on others a task, and one
+// task per Slack item, as the release this migration shipped in did.
 type v7Opens struct{ coretasks.States }
 
 func (v7Opens) Opens(f task.ItemFacts) (bool, error) {
 	f.UnitProvider = unit.GitHub
 	return taskstest.BundledStates.Opens(f)
 }
+
+func (v7Opens) UnitTask(unit.ProviderID) bool { return false }
 
 type v7Clock struct{}
 

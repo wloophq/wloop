@@ -269,6 +269,10 @@ Every key a profile file or `config.toml` may set, with its kind, its values and
 - `owed_by.expr` (string): An expression over the task's facts whose value, me or a person's key, is task.owed_by.
 - `opens` (table): Which items open a task besides those that wait on you.
 - `opens.expr` (predicate): A predicate over each open item that does not wait on you (item.*, the facts of the slot opens): where it holds, the item calls for a task, so it opens one in the ready category or keeps the open task holding it; where it holds not, a derived task none of whose items calls for it resolves. An item that waits on you always opens one, in the inbox.
+- `unit_task` (table): Which items are asks of their unit's one task.
+- `unit_task.providers` (list of strings): The providers, such as slack, every item of whose units, unless its plugin keys it itself, is an ask of the unit's one task, as a pull request's are: a conversation with several asks of you is one task holding them all. Each item of any other provider is its own task. A user layer's list replaces the one below it.
+- `derived` (table): The tasks the loop derives from items.
+- `derived.title` (template, localized): The title of a derived task that holds the asks of one key of its unit alone, over `.first`, the summary of its oldest ask, and `.more`, how many other asks it holds; the summary alone when it renders empty. A task you merged keeps its title.
 - `chat` (table): The chat on a task.
 - `chat.intent` (string): The intent of the turn a message starts on a task with no live session.
 - `attribution` (table): How the task's page names who made a change.

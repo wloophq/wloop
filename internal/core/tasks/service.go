@@ -1126,14 +1126,14 @@ func (s *Service) holders(es []task.Task) []task.Task {
 	return es
 }
 
-// ReopenOwn is u's own task when u's items key on u (task.UnitTask), moved back into the ready category,
+// ReopenOwn is u's own task when u's items key on u (task.Keyed, task.UnitTask), moved back into the ready category,
 // Changed, when it is done; ok is false when u's items key on no unit task or no task holds it. A dropped
 // task stays dropped.
 func (s *Service) ReopenOwn(ctx context.Context, u unit.Unit) (task.ID, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	its, err := s.d.Items.Items(ctx, u)
-	if err != nil || !slices.ContainsFunc(its, func(it items.Item) bool { return it.TaskKey == u.String() }) {
+	if err != nil || !slices.ContainsFunc(task.Keyed(u, its, s.d.States), func(it items.Item) bool { return it.TaskKey == u.String() }) {
 		return "", false, err
 	}
 	ts, err := s.d.Store.TasksOf(ctx, u)
