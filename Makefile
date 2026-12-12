@@ -61,9 +61,12 @@ dev-install: build ## Run this checkout's build as the installed one: agent home
 	bin/$(BINARY) app install
 	bin/$(BINARY) store migrate
 
-# modernc.org/sqlite is SQLite translated from C; instrumenting it makes the
-# store's tests up to 20x slower and checks no code of ours.
-RACE_FLAGS := -race -gcflags=modernc.org/...=-race=false
+# SQLite and its libc are C translated to Go: instrumenting them slows the
+# store's tests up to 20x and checks no code of ours. The driver stays
+# instrumented: the linker keeps one copy of each generic instantiation, and its
+# uninstrumented sync.Map would blind the race detector to every sync.Map.
+RACE_EXCLUDED := modernc.org/libc/... modernc.org/sqlite/lib modernc.org/memory modernc.org/mathutil
+RACE_FLAGS := -race $(foreach p,$(RACE_EXCLUDED),-gcflags=$(p)=-race=false)
 PKGS ?= ./...
 
 test: ## Run the tests; PKGS=<packages> limits them
