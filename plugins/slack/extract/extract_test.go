@@ -407,26 +407,65 @@ func TestADeadlineIsADateOrAnInstant(t *testing.T) {
 	in := loadInput(t)
 	good := string(answer(t, "answer.json"))
 	deadline := `"options": [], "deadline": "", "mode": "session"`
-	for value, fits := range map[string]bool{
-		"":                          true,
-		"2023-11-17":                true,
-		"2023-11-17T16:00:00-03:00": true,
-		"2023-11-17T19:00:00Z":      true,
-		"Friday 11/17":              false,
-		"2023-11-17 16:00":          false,
-		"2023-11-17T16:00-03:00":    false,
-		"11/17, due in two days":    false,
+	for value, want := range map[string]string{
+		"":                          "",
+		"2023-11-17":                "2023-11-17",
+		"2023-11-17T16:00:00-03:00": "2023-11-17T16:00:00-03:00",
+		"2023-11-17T19:00:00Z":      "2023-11-17T19:00:00Z",
+		"Friday 11/17":              "",
+		"2023-11-17 16:00":          "",
+		"2023-11-17T16:00-03:00":    "",
+		"11/17, due in two days":    "",
 	} {
 		body := strings.Replace(good, deadline, `"options": [], "deadline": "`+value+`", "mode": "session"`, 1)
 		r, _, err := Extract(context.Background(), &scripted{answers: [][]byte{[]byte(body)}}, host.Ask{}, in)
 		switch {
-		case fits && err != nil:
+		case err != nil:
 			t.Errorf("%q: %v", value, err)
-		case fits && r.Items[2].Deadline != value:
-			t.Errorf("%q: the item's deadline is %q", value, r.Items[2].Deadline)
-		case !fits && !errors.Is(err, host.ErrUnfit):
-			t.Errorf("%q: err = %v, want ErrUnfit", value, err)
+		case r.Items[2].Deadline != want:
+			t.Errorf("%q: the item's deadline is %q, want %q", value, r.Items[2].Deadline, want)
 		}
+	}
+}
+
+func TestTheSchemaLeavesADeadlinesFormToDecode(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Items struct {
+				Items struct {
+					Properties map[string]map[string]any `json:"properties"`
+				} `json:"items"`
+			} `json:"items"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(Schema()), &s); err != nil {
+		t.Fatal(err)
+	}
+	d := s.Properties.Items.Items.Properties["deadline"]
+	if _, ok := d["pattern"]; ok || d["description"] == nil {
+		t.Errorf("deadline = %v, want a description and no pattern, so an off-form deadline costs no retry", d)
+	}
+}
+
+func TestALedgerDeadlineOffTheFormReadsAsContext(t *testing.T) {
+	in := loadInput(t)
+	in.Ledger[0].Deadline, in.Ledger[0].Context = "10/23 4pm, due tomorrow", "waits on QA"
+	in.Ledger[1].Deadline = "2023-11-17"
+	_, got, err := Prompt(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"context: waits on QA; deadline 10/23 4pm, due tomorrow", "; deadline: 2023-11-17"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the prompt lacks %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "deadline: 10/23") {
+		t.Errorf("the ledger gives an off-form deadline as a deadline:\n%s", got)
+	}
+	in.Ledger[0].Context = ""
+	if _, got, _ = Prompt(in); !strings.Contains(got, "context: deadline 10/23 4pm, due tomorrow") {
+		t.Errorf("an item with no context lacks the deadline's text:\n%s", got)
 	}
 }
 

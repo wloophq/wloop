@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	slack "github.com/wloophq/wloop/plugins/slack/domain"
 	"github.com/wloophq/wloop/plugins/slack/items"
@@ -183,7 +184,7 @@ func renderLedger(in Input) string {
 		fmt.Fprintf(&b, "  requester: %s; assignees: %s; basis: %s; waiting on: %s\n",
 			person(it.Requester), people(it.Assignees), it.Basis, people(it.WaitingOn))
 		fmt.Fprintf(&b, "  origin: %s; confidence: %s", tsOfRef(it.Origin.Ref), it.Confidence)
-		if it.Deadline != "" {
+		if isDeadline(it.Deadline) {
 			fmt.Fprintf(&b, "; deadline: %s", it.Deadline)
 		}
 		if it.Evidence.Anchor.Ref != "" {
@@ -193,8 +194,8 @@ func renderLedger(in Input) string {
 		if it.Ambiguity != "" {
 			fmt.Fprintf(&b, "  ambiguity: %s\n", it.Ambiguity)
 		}
-		if it.Context != "" {
-			fmt.Fprintf(&b, "  context: %s\n", oneLine(it.Context))
+		if c := contextOf(it); c != "" {
+			fmt.Fprintf(&b, "  context: %s\n", c)
 		}
 		for _, o := range it.Options {
 			fmt.Fprintf(&b, "  option: %s (backed by %s)\n", o.Label, people(o.ArguedBy))
@@ -204,6 +205,29 @@ func renderLedger(in Input) string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// contextOf is it's context as the ledger renders it: a deadline the host cannot read, written before the
+// extraction asked for a date, joins it, so the answer keeps its text in context.
+func contextOf(it items.Item) string {
+	c := oneLine(it.Context)
+	if it.Deadline == "" || isDeadline(it.Deadline) {
+		return c
+	}
+	d := "deadline " + oneLine(it.Deadline)
+	if c == "" {
+		return d
+	}
+	return c + "; " + d
+}
+
+// isDeadline says whether s is a deadline the host reads into a task's due: YYYY-MM-DD, or an RFC 3339 instant.
+func isDeadline(s string) bool {
+	if _, err := time.Parse(time.RFC3339, s); err == nil {
+		return true
+	}
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
 }
 
 func (p *Prompts) renderCited(cited []items.Item) string {

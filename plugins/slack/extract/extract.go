@@ -102,7 +102,8 @@ type ParseTarget func(target string) (unit.Unit, bool)
 // Extract asks for in's result; ask carries Tier and MaxCostUSD. An answer that does not fit
 // the schema, or names a ref, segment or link item in doesn't hold, fails with host.ErrUnfit;
 // a new item, an item whose evidence or a link citing a message outside the window, the context's
-// included, is dropped, and a brief whose extra fields do not fit is kept without them.
+// included, is dropped, a brief whose extra fields do not fit is kept without them, and a deadline
+// isDeadline refuses is left empty.
 func Extract(ctx context.Context, a host.Asker, ask host.Ask, in Input) (Result, host.Answer, error) {
 	system, prompt, err := Prompt(in)
 	if err != nil {
@@ -264,7 +265,10 @@ func decode(raw []byte, in Input) (Result, error) {
 			Assignees: personsOut(wi.Assignees), WaitingOn: personsOut(wi.WaitingOn), AssignmentTS: wi.AssignmentTS,
 			AssignmentBasis: wi.AssignmentBasis, State: wi.State, Resolution: wi.Resolution,
 			EvidenceTS: wi.EvidenceTS, EvidenceKind: wi.EvidenceKind, Confidence: wi.Confidence,
-			Ambiguity: wi.Ambiguity, Context: wi.Context, Deadline: wi.Deadline, Mode: wi.Mode,
+			Ambiguity: wi.Ambiguity, Context: wi.Context, Mode: wi.Mode,
+		}
+		if isDeadline(wi.Deadline) {
+			it.Deadline = wi.Deadline
 		}
 		for _, l := range wi.Links {
 			it.Links = append(it.Links, struct{ URL, Label string }{l.URL, l.Label})
