@@ -2,6 +2,8 @@ package eval
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -478,7 +480,10 @@ func TestAStageKeySeparatesTheSystemPartFromTheMessage(t *testing.T) {
 	if promptSHA("rules\x00more", "message", schema) == promptSHA("rules", "more\x00message", schema) {
 		t.Error("two calls that split one text differently share a stage key")
 	}
-	if promptSHA("", "message", schema) != promptSHA("", "message", schema) || promptSHA("", "message", schema) == promptSHA("message", "", schema) {
-		t.Error("a key without a system part is not its own")
+	if h := sha256.Sum256([]byte("message\x00" + schema)); promptSHA("", "message", schema) != hex.EncodeToString(h[:]) {
+		t.Error("a call without a system part changed its key")
+	}
+	if promptSHA("", "message", schema) == promptSHA("message", "", schema) {
+		t.Error("a system part and a message of one text share a key")
 	}
 }
