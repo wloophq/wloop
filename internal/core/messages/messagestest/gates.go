@@ -83,6 +83,10 @@ func (g *Gates) SupersedeQuestion(ctx context.Context, id int64, settle func(con
 	return g.Service.SupersedeQuestion(ctx, id, settle)
 }
 
+func (g *Gates) TaskOf(ctx context.Context, gt gate.Gate) (task.ID, error) {
+	return g.Service.TaskOf(ctx, gt)
+}
+
 func (g *Gates) Where(ctx context.Context, q gates.Query) ([]gate.Gate, error) {
 	return g.Store.Where(ctx, q)
 }
