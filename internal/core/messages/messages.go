@@ -1000,7 +1000,8 @@ func (s *Service) ledgerMessage(ctx context.Context, g gate.Gate) (message.Messa
 // ErrNotApplied is an approved proposal whose operations the ledger refused: it stays open, on a new gate.
 var ErrNotApplied = errors.New("the approved proposal was not applied")
 
-// notApplied opens g again, held for a person, so the proposal res refused reads open, and says why.
+// notApplied opens g again, held for a person, so the proposal res refused reads open, and says why. A task that
+// ended since g opened takes no new gate, so g opens on its unit's open task.
 func (s *Service) notApplied(ctx context.Context, g gate.Gate, res coreitems.Result) error {
 	why := make([]string, len(res.Refused))
 	for i, r := range res.Refused {
@@ -1015,6 +1016,9 @@ func (s *Service) notApplied(ctx context.Context, g gate.Gate, res coreitems.Res
 	}
 	if slices.ContainsFunc(open, func(o gate.Gate) bool { return o.Unit == g.Unit && o.Subject == g.Subject }) {
 		return err
+	}
+	if s.closedTask(ctx, g.Task) {
+		g.Task = ""
 	}
 	if _, oerr := s.Gates.Open(ctx, g, holdForPerson{}); oerr != nil {
 		return errors.Join(err, fmt.Errorf("opening its gate again: %w", oerr))

@@ -100,6 +100,8 @@ type fakeLedger struct {
 	mu        sync.Mutex
 	proposals []coreitems.Proposal
 	decided   []decision
+	// refused is what every decision answers the ledger refused.
+	refused []coreitems.Refused
 }
 
 type decision struct {
@@ -127,7 +129,7 @@ func (l *fakeLedger) Decide(_ context.Context, id int64, accept bool) (coreitems
 		return coreitems.Result{}, coreitems.ErrNoProposal
 	}
 	l.decided = append(l.decided, decision{id, accept})
-	return coreitems.Result{}, nil
+	return coreitems.Result{Refused: l.refused}, nil
 }
 
 type rig struct {
