@@ -32,6 +32,8 @@ var tasksGrammar = []Key{
 	{Path: "states.*.label", In: SurfaceTasks, Localized: true, Kind: KindText, Doc: "The name people read."},
 	{Path: "owed_by", In: SurfaceTasks, Kind: KindTable, Doc: "Who owes a task's next step."},
 	{Path: "owed_by.expr", In: SurfaceTasks, Kind: KindText, Doc: "An expression over the task's facts whose value, me or a person's key, is task.owed_by."},
+	{Path: "opens", In: SurfaceTasks, Kind: KindTable, Doc: "Which items open a task besides those that wait on you."},
+	{Path: "opens.expr", In: SurfaceTasks, Kind: KindPred, Doc: "A predicate over each open item that does not wait on you (item.*, the facts of the slot opens): where it holds, the item calls for a task, so it opens one in the ready category or keeps the open task holding it; where it holds not, a derived task none of whose items calls for it resolves. An item that waits on you always opens one, in the inbox."},
 	{Path: "chat", In: SurfaceTasks, Kind: KindTable, Doc: "The chat on a task."},
 	{Path: "chat.intent", In: SurfaceTasks, Kind: KindText, Doc: "The intent of the turn a message starts on a task with no live session."},
 	{Path: "attribution", In: SurfaceTasks, Kind: KindTable, Doc: "How the task's page names who made a change."},

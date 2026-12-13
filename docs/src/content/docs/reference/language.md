@@ -267,6 +267,8 @@ Every key a profile file or `config.toml` may set, with its kind, its values and
 - `states.<name>.label` (string, localized): The name people read.
 - `owed_by` (table): Who owes a task's next step.
 - `owed_by.expr` (string): An expression over the task's facts whose value, me or a person's key, is task.owed_by.
+- `opens` (table): Which items open a task besides those that wait on you.
+- `opens.expr` (predicate): A predicate over each open item that does not wait on you (item.*, the facts of the slot opens): where it holds, the item calls for a task, so it opens one in the ready category or keeps the open task holding it; where it holds not, a derived task none of whose items calls for it resolves. An item that waits on you always opens one, in the inbox.
 - `chat` (table): The chat on a task.
 - `chat.intent` (string): The intent of the turn a message starts on a task with no live session.
 - `attribution` (table): How the task's page names who made a change.

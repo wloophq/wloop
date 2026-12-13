@@ -170,6 +170,23 @@ size(task.link_owes) > 0 ? task.link_owes[0] :
 task.prop.owner != "" ? task.prop.owner :
 task.turns_running > 0 || task.items_open > 0 ? "" : "me"'''
 
+# Which items open a task. An open item that waits on you always opens
+# one, in the Inbox. Any other open item calls for a task where expr,
+# over the item's facts (item.*), holds: it opens one in Next, or keeps
+# the open task holding it; a task none of whose items calls for it any
+# more is done. Here, in Slack, only what waits on you. Elsewhere an item
+# that waits on someone else, or a pull request's own item that waits on
+# nobody, when you requested it, are assigned it while no other assignee
+# owes it, or care about its unit; and an open task keeps an item it
+# holds while the item waits on someone, unless it is the unit's own.
+
+[opens]
+expr = '''
+item.unit_provider != "slack" && (
+  item.held && item.waits && !item.unit_key ||
+  (item.waits || item.unit_key) && (item.requested_by_me || item.assigned_to_me || item.unit_followed)
+)'''
+
 # The verbs. A verb's label is its button; its summary, one line on what
 # pressing it does, is the button's tooltip; input is the question a verb
 # that asks for a value puts first. from are the states a verb takes a

@@ -112,6 +112,10 @@ func (p profileStates) PropOf(r task.Role) (string, []string) {
 	return p.e.loadedIntents().Tasks.PropOf(r)
 }
 
+func (p profileStates) Opens(f task.ItemFacts) (bool, error) {
+	return p.e.loadedIntents().Tasks.Opens(f)
+}
+
 // Gate is the gate of gates.toml verb's gate names, with its kind and intents.
 func (p profileStates) Gate(verb string) (gate.Gate, bool) {
 	l := p.e.loadedIntents()

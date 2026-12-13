@@ -129,6 +129,12 @@ func (bundledStates) PropOf(r task.Role) (string, []string) {
 	return "", nil
 }
 
+// Opens is the bundled opens.expr, which the core may not compile.
+func (bundledStates) Opens(f task.ItemFacts) (bool, error) {
+	return f.UnitProvider != "slack" && (f.Held && f.Waits && !f.UnitKey ||
+		(f.Waits || f.UnitKey) && (f.RequestedByMe || f.AssignedToMe || f.UnitFollowed)), nil
+}
+
 // byWorkflowGate are the bundled verbs a workflow runs only through their gate, each the gate named as the verb.
 var byWorkflowGate = []task.Verb{task.VerbMerge}
 

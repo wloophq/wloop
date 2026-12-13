@@ -101,6 +101,8 @@ The agent tools `inbox_post` and `inbox_read` are `task_post` and `task_read`: a
 
 A reply that names no `send` takes its verb's `send` in `tasks.toml`, which the bundled profile sets to `now`: set `send = "draft"` under `[verbs.reply]` in your `tasks.toml` to keep replies held for approval by default.
 
+In Slack, only an item that waits on you opens a task: one you requested, are assigned or that sits in a thread you follow or a DM, and waits on someone else, stays in the brief, and the daemon moves a task it opened before, none of whose items waits on you, to Done on its first sync. Which items open a task is `[opens] expr` in `tasks.toml`; write your own there to bring the old rule back, such as the bundled expression without its `item.unit_provider != "slack"` term.
+
 Each plugin's settings live in its `[plugins.<id>]` table, and each old key fails at load naming its new one:
 
 - `[github]` is `[plugins.github]` and `[slack]` is `[plugins.slack]`, key for key;

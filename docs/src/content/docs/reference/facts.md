@@ -131,6 +131,20 @@ A draft's action reads the facts of the `draft_action` slot. `draft.proposer` an
 | `copy.brief.risk_why` | string | copy | Why the brief rates its risk so; empty when the unit has no brief. |
 | `copy.brief.open_questions` | list | copy | The brief's open questions; empty when the unit has no brief. |
 
+### An item that may open a task (`item.*`; slot `opens`)
+
+`tasks.toml`'s `opens.expr` reads these of each open item that does not wait on you, on the unit whose items are reconciled.
+
+| Fact | Type | Slots | Meaning |
+|---|---|---|---|
+| `item.unit_provider` | string | opens | The provider of the item's unit, such as github or slack. |
+| `item.unit_followed` | bool | opens | You care about the item's unit: a pull request in scope, adopted or tracked, a Slack thread you follow or a 1:1 DM with a person. |
+| `item.waits` | bool | opens | The item waits on someone, who is never you. |
+| `item.unit_key` | bool | opens | The item's task key names its unit, as a plugin keys the unit's own task, such as a pull request's. |
+| `item.requested_by_me` | bool | opens | You requested the item. |
+| `item.assigned_to_me` | bool | opens | You are an assignee of the item while no other assignee is someone it waits on. |
+| `item.held` | bool | opens | An open task holds the item. |
+
 ### The configuration (`config.*`)
 
 | Fact | Type | Slots | Meaning |

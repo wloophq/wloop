@@ -261,9 +261,10 @@ var (
 	ErrForbidden = errors.New("the actor may not run the verb")
 )
 
-// States are the profile's states (tasks.toml), the properties its roles act on and the transitions of its verbs.
+// States are the profile's states (tasks.toml), the properties its roles act on, which items open a task and the
+// transitions of its verbs.
 type States interface {
-	task.Profile
+	task.Rules
 	// Move is the states verb moves a task from (every state when empty) and the state it moves it to ("" for
 	// none); false when the profile declares no such verb.
 	Move(verb string) (from []string, to string, ok bool)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -23,7 +24,8 @@ var (
 	twThread = slackThreadUnit("T000TEAM", "C000CHAN", "1700000100.000100")
 )
 
-// taskWorkflows runs the bundled workflows over a real store from a Monday morning in America/Sao_Paulo.
+// taskWorkflows runs the bundled workflows, with slackOpensTasks, over a real store from a Monday morning in
+// America/Sao_Paulo.
 func taskWorkflows(t *testing.T) (*replay, *workflowProposer) {
 	t.Helper()
 	db, err := sqlitetest.Open(filepath.Join(t.TempDir(), "tw.db"), nil)
@@ -32,6 +34,10 @@ func taskWorkflows(t *testing.T) (*replay, *workflowProposer) {
 	}
 	t.Cleanup(func() { db.Close() })
 	r := newReplayOn(t, db, replayStart)
+	r.te.cfg.Profile = t.TempDir()
+	if err := os.WriteFile(filepath.Join(r.te.cfg.Profile, "tasks.toml"), []byte(slackOpensTasks), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	p := newWorkflowProposer(r)
 	r.te.tasksMe.set(task.Me{Keys: []string{twMe.Key}})
 	r.te.tasks.SetMe(task.Me{Keys: []string{twMe.Key}})

@@ -486,6 +486,15 @@ func (v7Facts) UnitFacts(_ context.Context, u unit.Unit) (task.UnitFacts, bool, 
 	return task.UnitFacts{Unit: u, Cares: true, Kind: "thread"}, true, nil
 }
 
+// v7Opens are the bundled states with an opens rule that gives a Slack item waiting on others a task, as the
+// release this migration shipped in did.
+type v7Opens struct{ coretasks.States }
+
+func (v7Opens) Opens(f task.ItemFacts) (bool, error) {
+	f.UnitProvider = unit.GitHub
+	return taskstest.BundledStates.Opens(f)
+}
+
 type v7Clock struct{}
 
 func (v7Clock) Now() time.Time { return time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC) }
@@ -518,7 +527,7 @@ func TestV7KindsHoldsAnItemWaitingOnTwoPeopleInOneTask(t *testing.T) {
 		return items.Item{ID: id, Unit: sharedThread, Summary: id, Requester: me, WaitingOn: on, State: items.Open}
 	}
 	svc := coretasks.New(coretasks.Deps{Store: db.Tasks(), Items: v7Items{sharedThread: {item("i0", ana), item("i1", ana, bruno), item("i3", bruno)}},
-		Facts: v7Facts{}, Me: task.Me{Keys: []string{me.Key}}, Clock: v7Clock{}, States: taskstest.BundledStates})
+		Facts: v7Facts{}, Me: task.Me{Keys: []string{me.Key}}, Clock: v7Clock{}, States: v7Opens{taskstest.BundledStates}})
 	if err := svc.Sync(context.Background(), []unit.Unit{sharedThread}); err != nil {
 		t.Fatal(err)
 	}

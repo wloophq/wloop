@@ -14,34 +14,33 @@ const itemOpen items.State = "open"
 
 // Reconcile is what the items of one unit call for, given the tasks that hold them or the unit.
 //
-// One task per task key (items.Item.TaskKey, else the item id) of the open items that wait on Me, or that Me
-// requested, is assigned while no other assignee owes it, or f.Cares about, and wait on others. An item a task already holds stays with that task, so a task
-// the user merged keeps its items, and every item of a key goes to the task holding one of them. A key no task
-// holds that names f.Unit goes to the unit's own task (UnitTask) while it is open, else to the oldest open task
-// holding f.Unit as a link, such as a task you started whose pull request was attached, else to its own closed
-// one; any other gets a new task, DerivedID of the key, in the first state of the category its first item
-// proposes (items.Item.Initial), else the inbox for an item waiting on Me and the waiting category for one
-// waiting on others. A new task takes the item's contexts and deadline in the properties of RoleContexts and
-// RoleDeadline, and the kind f.Kind names, as the plugin writes them.
+// One task per task key (items.Item.TaskKey, else the item id) of the open items that call for a task: each
+// that waits on Me, and each other that st.Opens says calls for one over its ItemFacts, which is also what
+// keeps an open task holding it. An item a task already holds stays with that task, so a task the user merged
+// keeps its items, and every item of a key goes to the task holding one of them. A key no task holds that names
+// f.Unit goes to the unit's own task (UnitTask) while it is open, else to the oldest open task holding f.Unit
+// as a link, such as a task you started whose pull request was attached, else to its own closed one; any other
+// gets a new task, DerivedID of the key, in the first state of the category its first item proposes
+// (items.Item.Initial), else the inbox for an item waiting on Me and the ready category for any other. A new
+// task takes the item's contexts and deadline in the properties of RoleContexts and RoleDeadline, and the kind
+// f.Kind names, as the plugin writes them.
 //
-// An open task keeps an item it holds while the item waits on someone, even once no rule above calls for it,
-// except an item of the key that names f.Unit.
-// A derived task none of whose items calls for it any more is resolved into the done category. The task of a
-// key that names f.Unit, the unit's one task, is dropped once its card says the user no longer Cares about the
-// unit (PropUnfollowed), to come back when they do again, and, while it holds no other unit, is resolved only
-// when an item of its key resolved after the task last opened or closed (OpenChanged), so one the user opened
-// again stays open until the unit moves. An item of that key that waits on nobody keeps the task while f Cares. A task that was clarified never
-// returns to the inbox: a done task moves back into the ready category with Changed set only when its unit asks
-// something new of Me, an item waiting on Me that the task did not hold or that asked again after the task last
-// closed, or when an item the task held as resolved opens again after that; an item that opens again on an open
-// task sets Changed and keeps its state. A task the user dropped
-// stays dropped.
+// A derived task none of whose items calls for it any more is resolved into the done category, saying whether
+// its items resolved or an open one no longer calls for it. The task of a key that names f.Unit, the unit's
+// one task, is dropped once its card says the user no longer Cares about the unit (PropUnfollowed), to come
+// back when they do again, and, while it holds no other unit, is resolved only when an item of its key
+// resolved after the task last opened or closed (OpenChanged), so one the user opened again stays open until
+// the unit moves. A task that was clarified never returns to the inbox: a done task moves back into the ready
+// category with Changed set only when its unit asks something new of Me, an item waiting on Me that the task
+// did not hold or that asked again after the task last closed, or when an item the task held as resolved
+// opens again after that; an item that opens again on an open task sets Changed and keeps its state. A task
+// the user dropped stays dropped.
 //
 // Never changes the state, the parent or a property the user set, except to resolve and to reopen as said.
 //
 // Due: items.Item.Deadline in RFC 3339 is taken as is; "YYYY-MM-DD" is 18:00 in now's location that day;
 // anything else is none.
-func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Profile, now time.Time) ([]Change, error) {
+func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now time.Time) ([]Change, error) {
 	byID := map[ID]Task{}
 	holder := map[ItemRef]ID{}
 	var order []ID
@@ -62,13 +61,15 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Profile, no
 	var created []ID
 	var out []Change
 	for _, it := range its {
-		initial, ok := wants(f, it, me)
 		id, held := holder[refOf(f, it)]
-		kept := held && byID[id].Open() && waited(f, it)
+		initial, ok, err := calls(f, it, me, held && byID[id].Open(), st)
+		if err != nil {
+			return nil, err
+		}
 		if it.TaskKey != "" {
 			id, held = keyed[it.TaskKey]
 		}
-		if !ok && !kept {
+		if !ok {
 			continue
 		}
 		if !held {
@@ -119,13 +120,13 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Profile, no
 			e.Items, e.Resolved = unheld(old, f.Unit)
 			why = "no item of " + f.Unit.String() + " calls for it"
 			if old.Open() && len(e.Items) == 0 && len(old.Items)+len(old.Resolved) > 0 {
-				op, why = OpResolve, "its items resolved"
+				op, why = OpResolve, resolvedWhy(old, f, its)
 				err = e.MoveTo(CategoryDone, st)
 			}
 		case old.Origin == OriginDerived && slices.Contains(old.Units, f.Unit) && len(old.Items)+len(old.Resolved) > 0:
 			e.Items, e.Resolved, why = nil, settle(old.Resolved, old.Items...), "no item calls for it"
 			if old.Open() {
-				op, why = OpResolve, "its items resolved"
+				op, why = OpResolve, resolvedWhy(old, f, its)
 				err = e.MoveTo(CategoryDone, st)
 			}
 		}
@@ -257,32 +258,38 @@ func unheld(old Task, u unit.Unit) (held, resolved []ItemRef) {
 	return held, settle(old.Resolved, here...)
 }
 
-// wants says whether item it calls for a task, and the category a new task of it starts in.
-func wants(f UnitFacts, it items.Item, me Me) (Category, bool) {
+// calls says whether item it calls for a task, and the category a new task of it starts in: an open item that
+// waits on Me does, any other open item when st.Opens says so of it. held says that an open task holds it.
+func calls(f UnitFacts, it items.Item, me Me, held bool, st Rules) (Category, bool, error) {
 	if it.State != itemOpen {
-		return "", false
+		return "", false, nil
 	}
 	start, ok := CategoryInbox, true
 	if !waitsOnMe(it, me) {
-		own := it.TaskKey == f.Unit.String() && len(it.WaitingOn) == 0
-		start, ok = CategoryReady, (len(it.WaitingOn) > 0 || own) && (mine(it, me) || f.Cares)
+		var err error
+		start = CategoryReady
+		ok, err = st.Opens(ItemFacts{UnitProvider: f.Unit.Provider, UnitFollowed: f.Cares, Waits: len(it.WaitingOn) > 0,
+			UnitKey: it.TaskKey == f.Unit.String(), RequestedByMe: isMe(it.Requester, me), AssignedToMe: assignedToMe(it, me), Held: held})
+		if err != nil {
+			return "", false, err
+		}
 	}
 	if it.Initial != "" {
 		start = Category(it.Initial)
 	}
-	return start, ok
+	return start, ok, nil
 }
 
-// waited says whether open item it waits on someone and belongs to no unit's own task, which lives by Cares.
-func waited(f UnitFacts, it items.Item) bool {
-	return it.State == itemOpen && len(it.WaitingOn) > 0 && it.TaskKey != f.Unit.String()
-}
-
-// mine says whether Me requested it, or is assigned it while no other assignee is what it waits on.
-func mine(it items.Item, me Me) bool {
-	if isMe(it.Requester, me) {
-		return true
+// resolvedWhy is why old, none of whose items of f.Unit calls for it any more, resolves.
+func resolvedWhy(old Task, f UnitFacts, its []items.Item) string {
+	if slices.ContainsFunc(its, func(it items.Item) bool { return it.State == itemOpen && slices.Contains(old.Items, refOf(f, it)) }) {
+		return "no item calls for it"
 	}
+	return "its items resolved"
+}
+
+// assignedToMe says whether Me is assigned it while no other assignee is what it waits on.
+func assignedToMe(it items.Item, me Me) bool {
 	assigned := func(p items.Person) bool {
 		them := items.Identity{Keys: []string{p.Key}, Codecs: me.Codecs}
 		return slices.ContainsFunc(it.Assignees, func(a items.Person) bool { return a.Is(them) })
