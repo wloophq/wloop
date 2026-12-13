@@ -1,10 +1,10 @@
 package task_test
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/wloophq/wloop/internal/core/tasks/taskstest"
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
 	"github.com/wloophq/wloop/internal/domain/unit"
@@ -59,29 +59,21 @@ func (bundledStates) PropOf(r task.Role) (string, []string) {
 	return "", nil
 }
 
-// Opens is the bundled opens.expr.
-func (bundledStates) Opens(f task.ItemFacts) (bool, error) {
-	return f.UnitProvider != "slack" && (f.Held && f.Waits && !f.UnitKey ||
-		(f.Waits || f.UnitKey) && (f.RequestedByMe || f.AssignedToMe || f.UnitFollowed)), nil
+// The bundled rules, as taskstest.BundledStates restates them, which the intent package checks against the bundled
+// tasks.toml.
+
+func (bundledStates) Opens(f task.ItemFacts) (bool, error) { return taskstest.BundledStates.Opens(f) }
+
+func (bundledStates) Ready(f task.ItemFacts) (bool, error) { return taskstest.BundledStates.Ready(f) }
+
+func (bundledStates) UnitTask(p unit.ProviderID) bool { return taskstest.BundledStates.UnitTask(p) }
+
+func (bundledStates) ReopensDropped(p unit.ProviderID) bool {
+	return taskstest.BundledStates.ReopensDropped(p)
 }
 
-// Ready is the bundled opens.ready.
-func (bundledStates) Ready(f task.ItemFacts) (bool, error) {
-	return f.UnitProvider == "slack" && f.SelfAssigned && f.Kind != "decision", nil
-}
-
-// UnitTask is the bundled unit_task.providers.
-func (bundledStates) UnitTask(p unit.ProviderID) bool { return p == "slack" }
-
-// ReopensDropped is the bundled unit_task.reopen_dropped.
-func (bundledStates) ReopensDropped(p unit.ProviderID) bool { return p == "slack" }
-
-// AsksTitle is the bundled derived.title.
-func (bundledStates) AsksTitle(first string, more int) (string, error) {
-	if more == 0 {
-		return first, nil
-	}
-	return fmt.Sprintf("%s (+%d more)", first, more), nil
+func (bundledStates) AsksTitle(first string, more int) string {
+	return taskstest.BundledStates.AsksTitle(first, more)
 }
 
 func must[T any](t *testing.T, v T, err error) T {

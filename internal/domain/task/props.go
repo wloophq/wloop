@@ -115,8 +115,9 @@ type Rules interface {
 	UnitTask(p unit.ProviderID) bool
 	// ReopensDropped says that a unit of p's own task the user dropped comes back on a new ask of Me.
 	ReopensDropped(p unit.ProviderID) bool
-	// AsksTitle is the title of a derived task whose oldest ask is summarized first, holding more other asks.
-	AsksTitle(first string, more int) (string, error)
+	// AsksTitle is the title of a derived task whose oldest ask is summarized first, holding more other asks;
+	// first when the profile's title cannot render.
+	AsksTitle(first string, more int) string
 }
 
 // ItemFacts are what Rules.Opens reads of an open item that does not wait on Me, and Rules.Ready of one that

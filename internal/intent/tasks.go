@@ -941,9 +941,18 @@ func (d TasksDef) ReopensDropped(p dunit.ProviderID) bool {
 	return slices.Contains(d.ReopenDroppedProviders, string(p))
 }
 
-// AsksTitle is derived.title over first, the summary of a task's oldest ask, and more, how many other asks it
-// holds; first when the profile has none or it renders empty.
-func (d TasksDef) AsksTitle(first string, more int) (string, error) {
+// AsksTitle is RenderAsksTitle, first when it fails.
+func (d TasksDef) AsksTitle(first string, more int) string {
+	title, err := d.RenderAsksTitle(first, more)
+	if err != nil {
+		return first
+	}
+	return title
+}
+
+// RenderAsksTitle is derived.title over first, the summary of a task's oldest ask, and more, how many other asks
+// it holds; first when the profile has none or it renders empty.
+func (d TasksDef) RenderAsksTitle(first string, more int) (string, error) {
 	if d.AsksTitleTmpl == nil {
 		return first, nil
 	}

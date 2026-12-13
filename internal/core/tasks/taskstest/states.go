@@ -149,11 +149,11 @@ func (bundledStates) UnitTask(p unit.ProviderID) bool { return p == "slack" }
 func (bundledStates) ReopensDropped(p unit.ProviderID) bool { return p == "slack" }
 
 // AsksTitle is the bundled derived.title, which the core may not render.
-func (bundledStates) AsksTitle(first string, more int) (string, error) {
+func (bundledStates) AsksTitle(first string, more int) string {
 	if more == 0 {
-		return first, nil
+		return first
 	}
-	return fmt.Sprintf("%s (+%d more)", first, more), nil
+	return fmt.Sprintf("%s (+%d more)", first, more)
 }
 
 // byWorkflowGate are the bundled verbs a workflow runs only through their gate, each the gate named as the verb.

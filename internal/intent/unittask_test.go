@@ -46,11 +46,30 @@ func TestAUserProfileThatGroupsNoProviderKeepsATaskPerAsk(t *testing.T) {
 func TestAUserProfileWordsTheTitleOfATaskWithSeveralAsks(t *testing.T) {
 	t.Parallel()
 	d := bundledOpens(t, "[derived]\ntitle = '{{.more | printf \"%d\"}} more after: {{.first}}'\n")
-	if got, err := d.AsksTitle("answer s1", 2); err != nil || got != "2 more after: answer s1" {
+	if got, err := d.RenderAsksTitle("answer s1", 2); err != nil || got != "2 more after: answer s1" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if got, err := d.AsksTitle("answer s1", 0); err != nil || got != "0 more after: answer s1" {
-		t.Fatalf("one ask: %q %v", got, err)
+	if got := d.AsksTitle("answer s1", 0); got != "0 more after: answer s1" {
+		t.Fatalf("one ask: %q", got)
+	}
+}
+
+func TestATitleThatFailsOnAShortSummaryFallsBackToTheSummary(t *testing.T) {
+	t.Parallel()
+	d := bundledOpens(t, "[derived]\ntitle = '{{slice .first 0 15}}'\n")
+	if _, err := d.RenderAsksTitle("fix it", 1); err == nil {
+		t.Fatal("a slice past the summary rendered")
+	}
+	if got := d.AsksTitle("fix it", 1); got != "fix it" {
+		t.Fatalf("title %q", got)
+	}
+	its := asksOfMe(opensDM, "s1", "s2")
+	for i := range its {
+		its[i].Summary = "fix it"
+	}
+	cs, err := task.Reconcile(followed(opensDM), its, opensMe, nil, d, opensNow)
+	if err != nil || len(cs) != 1 || cs[0].Task.Title != "fix it" {
+		t.Fatalf("%+v %v", cs, err)
 	}
 }
 

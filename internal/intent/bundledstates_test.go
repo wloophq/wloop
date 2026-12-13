@@ -48,10 +48,10 @@ func TestBundledStatesMatchTheBundledProfile(t *testing.T) {
 		}
 	}
 	for _, more := range []int{0, 1, 3} {
-		got, err := fake.AsksTitle("answer it", more)
-		want, perr := d.AsksTitle("answer it", more)
-		if err != nil || perr != nil || got != want {
-			t.Errorf("the title over %d more: the fake %q (%v), the profile %q (%v)", more, got, err, want, perr)
+		got := fake.AsksTitle("answer it", more)
+		want, err := d.RenderAsksTitle("answer it", more)
+		if err != nil || got != want {
+			t.Errorf("the title over %d more: the fake %q, the profile %q (%v)", more, got, want, err)
 		}
 	}
 	for _, c := range task.Categories {

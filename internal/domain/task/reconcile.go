@@ -18,18 +18,21 @@ const itemOpen items.State = "open"
 // that waits on Me, and each other that st.Opens says calls for one over its ItemFacts, which is also what
 // keeps an open task holding it. An item its plugin keys on nothing takes f.Unit's own key when st.UnitTask
 // says so of the unit's provider (Keyed), so every ask of the unit is one task. An item a task already holds
-// stays with that task, so a task the user merged keeps its items, and every item of a key goes to one task
-// holding one of them: an open one first, of those one the user shaped (out of the inbox, snoozed or merged),
-// then the oldest, and of closed ones the one updated last; another task loses those items, and resolves
-// once it holds nothing more, but a task the user dropped keeps the items it holds. A key no task holds that
-// names f.Unit goes to the unit's own task (UnitTask) while it is open, else to the oldest open task holding
-// f.Unit as a link, such as a task you started whose pull request was attached, else to its own closed one;
-// any other gets a new task, DerivedID of the key, in the first state of the category its items start in: the
-// inbox when one of them does, else its first item's. An item starts in the category it proposes
-// (items.Item.Initial), else, waiting on Me, in the inbox unless st.Ready says it is ready, and any other in
-// the ready category. A new task takes the item's contexts and deadline in the properties of RoleContexts and
-// RoleDeadline, and the kind f.Kind names, as the plugin writes them. A derived task holding the items of one
-// key of f.Unit alone, and merged with none, is titled st.AsksTitle over its oldest ask.
+// stays with that task, so a task the user merged keeps its items. Every item of a key goes to one task holding
+// one of them: for a st.UnitTask provider, an open one first, of those one the user shaped (out of the inbox,
+// snoozed or merged), then the oldest, and of closed ones the one updated last, and another task loses those
+// items and resolves once it holds nothing more, naming in Change.Into the task that took them, but a task the
+// user dropped, merged or made a project keeps the items it holds; for any other provider, the first task
+// holding one, an open one first. A key no task holds that names f.Unit goes to the unit's own task (UnitTask)
+// while it is open, else to the oldest open task holding f.Unit as a link, such as a task you started whose
+// pull request was attached, else to its own closed one; any other gets a new task, DerivedID of the key, in
+// the first state of the category its first item starts in, or, for a st.UnitTask provider, the inbox when one
+// of its items does. An item starts in the category it proposes (items.Item.Initial), else, waiting on Me, in
+// the inbox unless st.Ready says it is ready, and any other in the ready category. A new task takes the item's
+// contexts and deadline in the properties of RoleContexts and RoleDeadline, and the kind f.Kind names, as the
+// plugin writes them. A derived task holding the items of one key of f.Unit alone and no other unit is titled
+// st.AsksTitle over its oldest ask for a st.UnitTask provider; for any other, one holding one item, merged with
+// none, takes its summary.
 //
 // A derived task none of whose items calls for it any more is resolved into the done category, saying whether
 // its items resolved or an open one no longer calls for it. The task of a key that names f.Unit, the unit's
@@ -41,10 +44,12 @@ const itemOpen items.State = "open"
 // done task moves back into the ready category with Changed set only when its unit asks something new of Me,
 // an item waiting on Me that the task did not hold or that asked again after the task last closed, or when an
 // item the task held as resolved opens again after that; an item that opens again on an open task sets
-// Changed and keeps its state. A task in the inbox all of whose items are ready moves into the ready category,
-// Changed. A task the user dropped stays dropped, but the unit's own task, when st.ReopensDropped says so of
-// its provider, comes back into the inbox, Changed, on a new ask of Me: an item waiting on Me that the task did
-// not hold or that asked again after the task was dropped.
+// Changed and keeps its state. The unit's own task of a st.UnitTask provider comes back instead, Changed, into
+// the category those asks start in, the inbox unless st.Ready says each is ready, from done, from deferred
+// while it holds no wake, and from dropped when st.ReopensDropped says so of its provider, on an ask of Me it
+// does not hold open: a new one, or one it held that stopped waiting on Me and asks again. A task in the inbox
+// all of whose items are ready moves into the ready category, Changed. Any other task the user dropped stays
+// dropped.
 //
 // Never changes the state, the parent or a property the user set, except to resolve, reopen and move as said.
 //
@@ -52,6 +57,7 @@ const itemOpen items.State = "open"
 // anything else is none.
 func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now time.Time) ([]Change, error) {
 	ownKey := f.Unit.String()
+	unitTask := st.UnitTask(f.Unit.Provider)
 	pluginKeyed := slices.ContainsFunc(its, func(it items.Item) bool { return it.TaskKey == ownKey })
 	its = Keyed(f.Unit, its, st)
 	grouped := !pluginKeyed && slices.ContainsFunc(its, func(it items.Item) bool { return it.TaskKey == ownKey })
@@ -69,19 +75,20 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now 
 			}
 		}
 	}
-	keyed := keyHolders(f, its, byID, order, st)
+	keyed := keyHolders(f, its, holder, byID, order, unitTask, st)
 	wanted := map[ID][]items.Item{}
 	initials := map[ID]Category{}
-	unready := map[ID]bool{}
+	ready := map[ItemRef]bool{}
 	var created []ID
 	var out []Change
 	for _, it := range its {
 		id, held := holder[refOf(f, it)]
-		initial, ok, ready, err := calls(f, it, me, held && byID[id].Open(), it.TaskKey == ownKey && !grouped, st)
+		initial, ok, isReady, err := calls(f, it, me, held && byID[id].Open(), it.TaskKey == ownKey && !grouped, st)
 		if err != nil {
 			return nil, err
 		}
-		if it.TaskKey != "" && !(held && droppedByUser(byID[id])) {
+		ready[refOf(f, it)] = isReady
+		if it.TaskKey != "" && !(held && unitTask && keepsItems(byID[id], st)) {
 			id, held = keyed[it.TaskKey]
 		}
 		if !ok {
@@ -97,12 +104,11 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now 
 			if len(wanted[id]) == 0 {
 				created = append(created, id)
 				initials[id] = initial
-			} else if initial == CategoryInbox {
+			} else if unitTask && initial == CategoryInbox {
 				initials[id] = initial
 			}
 		}
 		wanted[id] = append(wanted[id], it)
-		unready[id] = unready[id] || !ready
 	}
 	for _, id := range created {
 		e, err := newTask(id, f, wanted[id], initials[id], st, now)
@@ -120,13 +126,16 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now 
 	own, hasOwn := keyed[ownKey]
 	for _, id := range order {
 		old := byID[id]
-		kept, movedTo := yielded(old, claimed)
+		kept, movedTo := old, ID("")
+		if unitTask {
+			kept, movedTo = yielded(old, claimed)
+		}
 		e, op, why := kept, OpUpdate, ""
 		var err error
 		switch ws, ok := wanted[id]; {
 		case ok:
-			e, why, err = update(kept, f, ws, !unready[id], me, st, now)
-		case hasOwn && id == own && old.Origin != OriginGate:
+			e, why, err = update(kept, f, ws, ready, me, st, now)
+		case hasOwn && id == own && !(unitTask && old.Origin == OriginGate):
 			e.Items, e.Resolved = unheld(kept, f.Unit)
 			why = "no item calls for it"
 			alone := len(old.Units) == 1
@@ -165,7 +174,11 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now 
 		}
 		if !e.Same(old) {
 			e.Updated = now
-			out = append(out, Change{Op: op, Task: e, Why: why})
+			c := Change{Op: op, Task: e, Why: why}
+			if op == OpResolve && len(e.Items) == 0 {
+				c.Into = movedTo
+			}
+			out = append(out, c)
 		}
 	}
 	return out, nil
@@ -186,10 +199,14 @@ func Keyed(u unit.Unit, its []items.Item, st Rules) []items.Item {
 	return out
 }
 
-// droppedByUser says whether the user dropped e, which then keeps the items it holds.
+// droppedByUser says whether the user dropped e.
 func droppedByUser(e Task) bool {
 	return e.Category == CategoryDropped && e.Prop(PropUnfollowed).Time.IsZero()
 }
+
+// keepsItems says whether e keeps the items it holds when another task takes their key: one the user dropped,
+// merged or made a project.
+func keepsItems(e Task, st Profile) bool { return droppedByUser(e) || merged(e, st) || e.IsProject() }
 
 // yielded is old without the refs another task takes now (claimed), and that task; "" when it gives none.
 func yielded(old Task, claimed map[ItemRef]ID) (Task, ID) {
@@ -222,10 +239,46 @@ func holdsOf(e Task, u unit.Unit) bool {
 
 func keyOf(it items.Item) string { return cmp.Or(it.TaskKey, it.ID) }
 
-// keyHolders is the task of each task key the items its set: of the tasks holding one of the key's items, the
-// one takesKey puts first, else, for the key that names f.Unit, the unit's own open task (UnitTask), else the
+// keyHolders is the task of each task key the items its set: the task holding one of the key's items, of those
+// the one takesKey puts first when unitTask says f.Unit's items are asks of its one task, else an open one first,
+// then the first holder; else, for the key that names f.Unit, the unit's own open task (UnitTask), else the
 // oldest open task that holds f.Unit as a link, else its own closed one.
-func keyHolders(f UnitFacts, its []items.Item, byID map[ID]Task, order []ID, st Profile) map[string]ID {
+func keyHolders(f UnitFacts, its []items.Item, holder map[ItemRef]ID, byID map[ID]Task, order []ID, unitTask bool, st Profile) map[string]ID {
+	out := map[string]ID{}
+	if unitTask {
+		out = rankedHolders(f, its, byID, order, st)
+	} else {
+		for _, it := range its {
+			id, ok := holder[refOf(f, it)]
+			if it.TaskKey == "" || !ok {
+				continue
+			}
+			if cur, has := out[it.TaskKey]; !has || !byID[cur].Open() && byID[id].Open() {
+				out[it.TaskKey] = id
+			}
+		}
+	}
+	own := f.Unit.String()
+	if _, ok := out[own]; ok || !slices.ContainsFunc(its, func(it items.Item) bool { return it.TaskKey == own }) {
+		return out
+	}
+	ts := make([]Task, 0, len(order))
+	for _, id := range order {
+		ts = append(ts, byID[id])
+	}
+	e, ok := UnitTask(ts, f.Unit)
+	if l, linked := linking(ts, f.Unit); linked && (!ok || !e.Open()) {
+		e, ok = l, true
+	}
+	if ok {
+		out[own] = e.ID
+	}
+	return out
+}
+
+// rankedHolders is the task of each task key the items its set that takesKey puts first of those holding one of
+// the key's items.
+func rankedHolders(f UnitFacts, its []items.Item, byID map[ID]Task, order []ID, st Profile) map[string]ID {
 	refs := map[string][]ItemRef{}
 	for _, it := range its {
 		if it.TaskKey != "" {
@@ -245,21 +298,6 @@ func keyHolders(f UnitFacts, its []items.Item, byID map[ID]Task, order []ID, st 
 		if best != nil {
 			out[key] = best.ID
 		}
-	}
-	own := f.Unit.String()
-	if _, ok := out[own]; ok || len(refs[own]) == 0 {
-		return out
-	}
-	ts := make([]Task, 0, len(order))
-	for _, id := range order {
-		ts = append(ts, byID[id])
-	}
-	e, ok := UnitTask(ts, f.Unit)
-	if l, linked := linking(ts, f.Unit); linked && (!ok || !e.Open()) {
-		e, ok = l, true
-	}
-	if ok {
-		out[own] = e.ID
 	}
 	return out
 }
@@ -408,9 +446,9 @@ func assignedToMe(it items.Item, me Me) bool {
 }
 
 func newTask(id ID, f UnitFacts, ws []items.Item, initial Category, st Rules, now time.Time) (Task, error) {
-	title, err := asksTitle(ws, st)
-	if err != nil {
-		return Task{}, err
+	title := ws[0].Summary
+	if st.UnitTask(f.Unit.Provider) {
+		title = asksTitle(ws, st)
 	}
 	e := Task{ID: id, Title: title, Origin: OriginDerived, Created: now, Updated: now}
 	for _, it := range ws {
@@ -433,22 +471,33 @@ func newTask(id ID, f UnitFacts, ws []items.Item, initial Category, st Rules, no
 // reconcile dropped once nobody followed the unit comes back into the ready category, Changed, when it is
 // followed again. An item old does not hold opened again marks an open task Changed. A new ask, an item waiting
 // on me that old did not hold or that asked again after old closed, moves a done task back into the ready
-// category, Changed, as does an item it held as resolved that opened again after that; it moves the unit's own
-// task the user dropped back into the inbox, Changed, when st.ReopensDropped says so of the unit's provider. A
-// task in the inbox that holds ws alone, all of them ready, moves into the ready category, Changed.
-func update(old Task, f UnitFacts, ws []items.Item, ready bool, me Me, st Rules, now time.Time) (Task, string, error) {
+// category, Changed, as does an item it held as resolved that opened again after that. The unit's own task of a
+// st.UnitTask provider comes back instead into the category those items start in, the ready one when ready says
+// each is, else the inbox, from done, from deferred while it holds no wake, and, when st.ReopensDropped says so
+// of the provider, from dropped on an ask of me it did not hold open. A task in the inbox that holds ws alone,
+// all of them ready, moves into the ready category, Changed.
+func update(old Task, f UnitFacts, ws []items.Item, ready map[ItemRef]bool, me Me, st Rules, now time.Time) (Task, string, error) {
+	unitTask := st.UnitTask(f.Unit.Provider)
 	e := old
 	e.Items = slices.DeleteFunc(slices.Clone(old.Items), func(r ItemRef) bool { return r.Unit == f.Unit })
-	reopened, asks, back, own := false, false, false, false
+	reopened, asks, newAsk, back, own := false, false, false, false, false
+	allReady, backReady := true, true
 	closed := old.openChangedAt()
 	var calling []ItemRef
 	for _, it := range ws {
 		r := refOf(f, it)
 		calling = append(calling, r)
 		fresh := !slices.Contains(old.Items, r)
+		asking := waitsOnMe(it, me) && (fresh || askedAt(it).After(closed))
+		returning := slices.Contains(old.Resolved, r) && it.UpdatedAt.After(closed)
 		reopened = reopened || fresh
-		asks = asks || waitsOnMe(it, me) && (fresh || askedAt(it).After(closed))
-		back = back || slices.Contains(old.Resolved, r) && it.UpdatedAt.After(closed)
+		asks = asks || asking
+		newAsk = newAsk || waitsOnMe(it, me) && fresh
+		back = back || returning
+		allReady = allReady && ready[r]
+		if asking || returning {
+			backReady = backReady && ready[r]
+		}
 		own = own || it.TaskKey == f.Unit.String()
 		if !slices.Contains(e.Items, r) {
 			e.Items = append(e.Items, r)
@@ -461,12 +510,12 @@ func update(old Task, f UnitFacts, ws []items.Item, ready bool, me Me, st Rules,
 	if old.Origin == OriginGate && slices.ContainsFunc(ws, func(it items.Item) bool { return it.TaskKey != "" }) {
 		e.Origin = OriginDerived
 	}
-	if e.Origin == OriginDerived && len(e.Items) == len(ws) && oneKey(ws) && !merged(old, st) {
-		title, err := asksTitle(ws, st)
-		if err != nil {
-			return e, "", err
-		}
-		e.Title = title
+	switch {
+	case e.Origin != OriginDerived:
+	case unitTask && len(e.Items) == len(ws) && oneKey(ws) && slices.Equal(e.Units, []unit.Unit{f.Unit}):
+		e.Title = asksTitle(ws, st)
+	case !unitTask && len(e.Items) == 1 && !merged(old, st):
+		e.Title = ws[0].Summary
 	}
 	if due, _ := st.PropOf(RoleDeadline); due != "" && e.Written[due].By != WriterPerson {
 		e.SetProp(due, Value{Time: deadline(ws, now.Location())}, WriterPlugin, now)
@@ -480,22 +529,28 @@ func update(old Task, f UnitFacts, ws []items.Item, ready bool, me Me, st Rules,
 		e.Changed = true
 		return e, "its unit is followed again", nil
 	}
-	why := "items changed"
+	comeback := CategoryReady
+	if unitTask && own && !backReady {
+		comeback = CategoryInbox
+	}
+	why, to := "items changed", Category("")
 	switch {
 	case old.Category == CategoryDone && (asks || back):
-		if err := e.MoveTo(CategoryReady, st); err != nil {
-			return e, "", err
-		}
-		e.Changed, why = true, "an item reopened"
-	case droppedByUser(old) && asks && own && st.ReopensDropped(f.Unit.Provider):
-		if err := e.MoveTo(CategoryInbox, st); err != nil {
-			return e, "", err
-		}
-		e.Changed, why = true, "its unit asks something new of you"
+		to, why = comeback, "an item reopened"
+	case unitTask && own && old.Category == CategoryDeferred && !old.Asleep && (asks || back):
+		to, why = comeback, "its unit asks something new of you"
+	case droppedByUser(old) && newAsk && own && st.ReopensDropped(f.Unit.Provider):
+		to, why = comeback, "its unit asks something new of you"
 	case reopened && old.Open():
 		e.Changed, why = true, "an item reopened"
 	}
-	if e.Category == CategoryInbox && ready && len(e.Items) == len(ws) {
+	if to != "" {
+		if err := e.MoveTo(to, st); err != nil {
+			return e, "", err
+		}
+		e.Changed = true
+	}
+	if e.Category == CategoryInbox && allReady && len(e.Items) == len(ws) {
 		if err := e.MoveTo(CategoryReady, st); err != nil {
 			return e, "", err
 		}
@@ -504,13 +559,41 @@ func update(old Task, f UnitFacts, ws []items.Item, ready bool, me Me, st Rules,
 	return e, why, nil
 }
 
+// Comeback is the category e, f.Unit's own task, comes back into when something new reaches the user on the
+// unit, such as a gate, while they dropped it, given its items its: the ready category when st.Ready says each
+// open item e holds that waits on Me is ready, else the inbox; false when e stays dropped, as it does but for a
+// task the user dropped of a provider st.ReopensDropped names.
+func Comeback(f UnitFacts, its []items.Item, e Task, me Me, st Rules) (Category, bool, error) {
+	if !droppedByUser(e) || !st.ReopensDropped(f.Unit.Provider) {
+		return "", false, nil
+	}
+	asks := 0
+	for _, it := range its {
+		if !slices.Contains(e.Items, refOf(f, it)) || !waitsOnMe(it, me) {
+			continue
+		}
+		_, ok, ready, err := calls(f, it, me, false, false, st)
+		if err != nil {
+			return "", false, err
+		}
+		if ok && !ready {
+			return CategoryInbox, true, nil
+		}
+		asks++
+	}
+	if asks == 0 {
+		return CategoryInbox, true, nil
+	}
+	return CategoryReady, true, nil
+}
+
 // oneKey says whether every item of ws has the same task key.
 func oneKey(ws []items.Item) bool {
 	return !slices.ContainsFunc(ws, func(it items.Item) bool { return keyOf(it) != keyOf(ws[0]) })
 }
 
 // asksTitle is st.AsksTitle over the oldest of ws and how many others there are.
-func asksTitle(ws []items.Item, st Rules) (string, error) {
+func asksTitle(ws []items.Item, st Rules) string {
 	first := slices.MinFunc(ws, func(a, b items.Item) int {
 		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})

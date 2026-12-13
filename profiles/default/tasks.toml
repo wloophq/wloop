@@ -197,10 +197,12 @@ ready = 'item.unit_provider == "slack" && item.self_assigned && item.kind != "de
 # a Slack thread or DM topic with several asks of you is one task holding
 # them all, as a pull request is. The items of any other provider are each
 # their own task, unless their plugin keys them, as GitHub keys a pull
-# request's on the pull request. reopen_dropped are the providers whose
-# unit's task, once you dropped it, comes back to the Inbox on a new ask
-# of you there; the asks it held when you dropped it stay dropped. A pull
-# request's task you dropped stays dropped.
+# request's on the pull request. Such a task Done or put off to Someday
+# comes back on a new ask of you, to the Inbox, or to Next when you took
+# on every new ask. reopen_dropped are the providers whose unit's task,
+# once you dropped it, comes back the same way, with every ask it held,
+# on a new ask of you there or a gate opening on it. A pull request's
+# task you dropped stays dropped.
 [unit_task]
 providers      = ["slack"]
 reopen_dropped = ["slack"]

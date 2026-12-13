@@ -48,7 +48,7 @@
       "description": "The tasks the loop derives from items.",
       "properties": {
         "title": {
-          "description": "The title of a derived task that holds the asks of one key of its unit alone, over `.first`, the summary of its oldest ask, and `.more`, how many other asks it holds; the summary alone when it renders empty. A task you merged keeps its title.",
+          "description": "The title of a derived task of a provider unit_task.providers names that holds the asks of one key of its unit alone, over `.first`, the summary of its oldest ask, and `.more`, how many other asks it holds; the summary alone when it renders empty, or fails with a warning. A task merged with another unit's task keeps its title.",
           "type": "string"
         }
       },
@@ -216,14 +216,14 @@
       "description": "Which items are asks of their unit's one task.",
       "properties": {
         "providers": {
-          "description": "The providers, such as slack, every item of whose units, unless its plugin keys it itself, is an ask of the unit's one task, as a pull request's are: a conversation with several asks of you is one task holding them all. Each item of any other provider is its own task. A user layer's list replaces the one below it.",
+          "description": "The providers, such as slack, every item of whose units, unless its plugin keys it itself, is an ask of the unit's one task, as a pull request's are: a conversation with several asks of you is one task holding them all. Each item of any other provider is its own task. Such a task that is done, or deferred with no wake, comes back, marked changed, on a new ask of you: to the inbox, or to the ready category when opens.ready holds of every new ask. A user layer's list replaces the one below it.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "reopen_dropped": {
-          "description": "The providers, such as slack, whose unit's own task, once you dropped it, comes back to the inbox, marked changed, on a new ask of you there: an item waiting on you that the task did not hold, or one that asked again after you dropped it. An ask the dropped task held stays dropped, and a dropped task of any other provider stays dropped. A user layer's list replaces the one below it.",
+          "description": "The providers, such as slack, whose unit's own task, once you dropped it, comes back, marked changed and holding every ask it held, to the inbox, or to the ready category when opens.ready holds of every ask that brings it back: on an ask of you it did not hold, on one it held that stopped waiting on you and asks you again, and when a gate opens on the unit. An ask it holds, extracted again, leaves it dropped, and a dropped task of any other provider stays dropped. A user layer's list replaces the one below it.",
           "items": {
             "type": "string"
           },

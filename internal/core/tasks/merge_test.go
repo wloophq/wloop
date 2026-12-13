@@ -45,6 +45,8 @@ var mergeGateDefs = map[string]gates.Def{
 		Intents: []gates.Intent{{Name: "approve", Status: gate.Approved}, {Name: "reject", Status: gate.Rejected}}},
 	"plan": {Name: "plan", Kind: gate.KindPlan, Label: "Run it?",
 		Intents: []gates.Intent{{Name: "approve", Status: gate.Approved}, {Name: "reject", Status: gate.Rejected}}},
+	"draft": {Name: "draft", Kind: gate.KindDraft, Label: "Send it?",
+		Intents: []gates.Intent{{Name: "approve", Status: gate.Approved}, {Name: "reject", Status: gate.Rejected}}},
 }
 
 func (gateDefs) Gate(name string) (gates.Def, bool) { d, ok := mergeGateDefs[name]; return d, ok }
@@ -110,6 +112,8 @@ type mrig struct {
 	reading func(u unit.Unit)
 	// failSupersede fails the gates' supersede, and failItems the items' reads.
 	failSupersede, failItems atomic.Bool
+	// ended are the tasks the service handed its Ending.
+	ended endedTasks
 }
 
 // hookedItems are the rig's items, read with its reading hook.
@@ -138,7 +142,7 @@ func newMergeRig(t *testing.T) *mrig {
 	r.gr = gs
 	r.gates = gates.New(gates.Deps{Store: gs, Reader: gs, Profile: gateDefs{}, Clock: r.clock})
 	r.svc = coretasks.New(coretasks.Deps{Store: r.store, Items: hookedItems{r}, Facts: r.facts, Me: me, Clock: r.clock, States: taskstest.BundledStates,
-		Authority: taskstest.BundledStates.Authority, Gates: serviceGates{r.gates, gs, &r.failSupersede},
+		Authority: taskstest.BundledStates.Authority, Gates: serviceGates{r.gates, gs, &r.failSupersede}, Ending: &r.ended,
 		Survives: func(_ context.Context, verb string, e task.Task) (bool, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()

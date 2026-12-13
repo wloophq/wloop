@@ -98,7 +98,7 @@ func (p *profileStates) ReopensDropped(provider unit.ProviderID) bool {
 	return taskstest.BundledStates.ReopensDropped(provider)
 }
 
-func (p *profileStates) AsksTitle(first string, more int) (string, error) {
+func (p *profileStates) AsksTitle(first string, more int) string {
 	return taskstest.BundledStates.AsksTitle(first, more)
 }
 
