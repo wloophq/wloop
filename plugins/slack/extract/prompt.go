@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	src "github.com/wloophq/wloop/pkg/plugin/source"
 	slack "github.com/wloophq/wloop/plugins/slack/domain"
 	"github.com/wloophq/wloop/plugins/slack/items"
 	"github.com/wloophq/wloop/plugins/slack/jsonschema"
@@ -31,7 +32,7 @@ const citedItems = "{{ITEMS}}"
 
 // SystemEnd splits the extraction prompt's template: the part before it is the call's system part, which the
 // agent's prompt cache keeps across calls, and the part after it the call's message.
-const SystemEnd = "{{END_OF_SYSTEM}}"
+const SystemEnd = src.SystemEnd
 
 // SplitTemplate is t's system part and its message, each trimmed; a template without SystemEnd is all message.
 func SplitTemplate(t string) (system, message string) {

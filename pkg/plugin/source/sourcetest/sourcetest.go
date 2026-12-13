@@ -107,8 +107,8 @@ func (s *Stub) Locate(context.Context, string) (plugin.Unit, bool, error) {
 	return plugin.Unit{}, false, nil
 }
 
-// Launch serves src as plugin id in-process, serves host to it, starts it
-// and returns the host's client. The test's cleanup stops it.
+// Launch serves src as plugin id in-process, serves host to it with this
+// version's host features, starts it and returns the host's client. The test's cleanup stops it.
 func Launch(t testing.TB, id string, src source.Source, host source.Host) *source.Client {
 	t.Helper()
 	l := plugintest.NewLauncher(t)
@@ -129,7 +129,7 @@ func Launch(t testing.TB, id string, src source.Source, host source.Host) *sourc
 		_ = k.Stop(context.Background())
 		hs.Close()
 	})
-	if err := k.Start(t.Context(), plugin.StartRequest{StateDir: t.TempDir(), HostBroker: hs.ID()}); err != nil {
+	if err := k.Start(t.Context(), plugin.StartRequest{StateDir: t.TempDir(), HostBroker: hs.ID(), HostFeatures: source.Features()}); err != nil {
 		t.Fatal(err)
 	}
 	return source.NewClient(k)

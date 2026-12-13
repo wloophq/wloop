@@ -41,8 +41,8 @@ type Ask struct {
 	Home string
 	Tier Tier
 	// System is read before Prompt as the agent's system prompt, which its
-	// prompt cache keeps across calls that share it; an agent with no system
-	// prompt of its own reads it at the head of Prompt. "" is none.
+	// prompt cache keeps across calls that share it; an agent whose Asker is
+	// no SystemReader reads it at the head of Prompt (ReadingSystem). "" is none.
 	System string
 	Prompt string
 	Schema string
@@ -71,6 +71,46 @@ type Answer struct {
 // Asker runs the headless calls of one coding agent.
 type Asker interface {
 	Ask(ctx context.Context, a Ask) (Answer, error)
+}
+
+// SystemReader is an Asker whose agent reads Ask.System as its own system prompt.
+type SystemReader interface {
+	Asker
+	ReadsSystem()
+}
+
+// ReadingSystem is a honoring Ask.System: a SystemReader as it is, any other Asker reading System at the head of
+// Prompt. Its Ready asks a's when a has one, and is nil otherwise.
+func ReadingSystem(a Asker) Asker {
+	if _, ok := a.(SystemReader); ok {
+		return a
+	}
+	return folding{a}
+}
+
+type folding struct{ a Asker }
+
+func (f folding) Ask(ctx context.Context, q Ask) (Answer, error) { return f.a.Ask(ctx, foldSystem(q)) }
+
+func (f folding) Ready(ctx context.Context, q Ask) error {
+	if r, ok := f.a.(interface {
+		Ready(context.Context, Ask) error
+	}); ok {
+		return r.Ready(ctx, foldSystem(q))
+	}
+	return nil
+}
+
+func foldSystem(q Ask) Ask {
+	switch {
+	case q.System == "":
+	case q.Prompt == "":
+		q.Prompt = q.System
+	default:
+		q.Prompt = q.System + "\n\n" + q.Prompt
+	}
+	q.System = ""
+	return q
 }
 
 // AskingAgent is an Agent that also answers headless calls: Asker returns

@@ -112,7 +112,7 @@ func (k *Kind) Start(ctx context.Context, m *manifest.Manifest, c *plugin.Client
 	if err != nil {
 		return err
 	}
-	if err := c.Start(ctx, plugin.StartRequest{StateDir: k.StateDir(m.ID), HostBroker: server.ID()}); err != nil {
+	if err := c.Start(ctx, plugin.StartRequest{StateDir: k.StateDir(m.ID), HostBroker: server.ID(), HostFeatures: src.Features()}); err != nil {
 		server.Close()
 		return fmt.Errorf("start %s: %w", m.ID, err)
 	}

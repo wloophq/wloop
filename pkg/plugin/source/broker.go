@@ -3,6 +3,8 @@ package source
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,7 +26,7 @@ type HostServer struct {
 }
 
 // ServeHost serves h on c's broker until Close. The host passes ID as the
-// HostBroker of the kind's StartRequest.
+// HostBroker of the kind's StartRequest, and Features() as its HostFeatures.
 func ServeHost(c *plugin.Client, h Host) (*HostServer, error) {
 	id := c.Broker().NextId()
 	l, err := c.Broker().Accept(id)
@@ -185,7 +187,11 @@ func (s *hostServer) WakeJob(ctx context.Context, r *pb.WakeJobRequest) (*pb.Wak
 
 func (s *hostServer) Ask(ctx context.Context, r *pb.AskRequest) (*pb.AskResponse, error) {
 	return hostCall(ctx, s.h.Services, "services", func(h Services) (*pb.AskResponse, error) {
-		res, err := h.Ask(ctx, AskRequest{System: r.GetSystem(), Prompt: r.GetPrompt(), Schema: raw(r.GetSchemaJson()), Tier: r.GetTier(), MaxCostUSD: r.GetMaxCostUsd(), MeterScope: r.GetMeterScope()})
+		prompt := r.GetPrompt()
+		if r.GetSystem() == "" {
+			prompt = strings.ReplaceAll(prompt, SystemEnd, "")
+		}
+		res, err := h.Ask(ctx, AskRequest{System: r.GetSystem(), Prompt: prompt, Schema: raw(r.GetSchemaJson()), Tier: r.GetTier(), MaxCostUSD: r.GetMaxCostUsd(), MeterScope: r.GetMeterScope()})
 		return &pb.AskResponse{Text: res.Text, Model: res.Model, CostUsd: res.CostUSD, Duration: durationpb.New(res.Duration), Tokens: res.Tokens,
 			CacheReadTokens: res.CacheReadTokens, CacheWriteTokens: res.CacheWriteTokens}, err
 	})
@@ -240,7 +246,8 @@ func (s *hostServer) Events(ctx context.Context, r *pb.EventsRequest) (*pb.Event
 // hostClient is the plugin's side of the broker; with no connection every
 // call is ErrUnsupported.
 type hostClient struct {
-	c pb.HostServiceClient
+	c        pb.HostServiceClient
+	features []string
 }
 
 func (h *hostClient) host() Host { return Host{h, h, h, h, h, h, h, h, h} }
@@ -386,6 +393,9 @@ func (h *hostClient) WakeJob(ctx context.Context, job string, at time.Time) erro
 }
 
 func (h *hostClient) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
+	if req.System != "" && !slices.Contains(h.features, FeatureAskSystem) {
+		req = foldSystem(req)
+	}
 	r, err := viaHost(h, func(c pb.HostServiceClient) (*pb.AskResponse, error) {
 		return c.Ask(ctx, &pb.AskRequest{System: req.System, Prompt: req.Prompt, SchemaJson: req.Schema, Tier: req.Tier, MaxCostUsd: req.MaxCostUSD, MeterScope: req.MeterScope})
 	})
@@ -394,6 +404,16 @@ func (h *hostClient) Ask(ctx context.Context, req AskRequest) (AskResult, error)
 	}
 	return AskResult{Text: r.GetText(), Model: r.GetModel(), CostUSD: r.CostUsd, Duration: r.GetDuration().AsDuration(), Tokens: r.GetTokens(),
 		CacheReadTokens: r.GetCacheReadTokens(), CacheWriteTokens: r.GetCacheWriteTokens()}, nil
+}
+
+func foldSystem(req AskRequest) AskRequest {
+	if req.Prompt == "" {
+		req.Prompt = req.System
+	} else {
+		req.Prompt = req.System + "\n\n" + req.Prompt
+	}
+	req.System = ""
+	return req
 }
 
 func (h *hostClient) Meter(ctx context.Context, s Sample) error {

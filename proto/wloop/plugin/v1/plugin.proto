@@ -52,6 +52,10 @@ message StartRequest {
   // host_broker is the go-plugin broker id on which the host serves the
   // kind's host services; zero when the host serves none for the kind.
   uint32 host_broker = 3;
+  // host_features name what the host's services do beyond the first
+  // version of the kind's protocol, so a kind's SDK leans on none an older
+  // host lacks; the kind's SDK package names them.
+  repeated string host_features = 4;
 }
 
 message StartResponse {}

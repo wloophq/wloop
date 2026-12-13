@@ -108,6 +108,9 @@ type StartRequest struct {
 	// kind's host services, zero when it serves none. The kind's SDK package
 	// dials it; a plugin never sees it.
 	HostBroker uint32
+	// HostFeatures name what the host's services do beyond the first version of the kind's protocol; the
+	// kind's SDK package names them and reads them, and a plugin never sees them.
+	HostFeatures []string
 }
 
 // Lifecycle is what every kind answers. The host calls Start once per

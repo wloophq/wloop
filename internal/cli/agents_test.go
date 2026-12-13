@@ -83,3 +83,55 @@ func TestAnAgentWithoutHeadlessIsRefused(t *testing.T) {
 type plainKind struct{ turns.Agent }
 
 func (plainKind) Name() string { return "plain" }
+
+type askingKind struct {
+	turns.Agent
+	asked *[]turns.Ask
+}
+
+func (askingKind) Name() string { return "asking" }
+
+func (k askingKind) Asker(string, map[turns.Tier]string) (turns.Asker, error) {
+	return recordAsks{k.asked}, nil
+}
+
+type recordAsks struct{ asked *[]turns.Ask }
+
+func (r recordAsks) Ask(_ context.Context, q turns.Ask) (turns.Answer, error) {
+	*r.asked = append(*r.asked, q)
+	return turns.Answer{}, nil
+}
+
+func TestEveryAgentsHeadlessCallReadsTheSystemPart(t *testing.T) {
+	t.Parallel()
+	var asked []turns.Ask
+	var args []string
+	var stdin string
+	sh := func(_ context.Context, _ string, _ []string, in, _ string, a ...string) ([]byte, error) {
+		args, stdin = a, in
+		return []byte(`{"type":"result","is_error":false,"result":"{}"}`), nil
+	}
+	e := &Env{Agents: map[string]turns.Agent{"claude": claude.Agent{AskSh: sh}, "asking": askingKind{asked: &asked}}}
+	q := turns.Ask{System: "the rules", Prompt: "the conversation"}
+	cfg := Defaults()
+	a, err := e.asker(cfg, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Ask(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "--append-system-prompt the rules") || stdin != "the conversation" {
+		t.Errorf("claude got args %v stdin %q, want the rules as its system prompt", args, stdin)
+	}
+	cfg.Agent = "asking"
+	if a, err = e.asker(cfg, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Ask(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0].System != "" || asked[0].Prompt != "the rules\n\nthe conversation" {
+		t.Errorf("an agent with no system prompt got %+v, want the rules at the head of the prompt", asked)
+	}
+}

@@ -153,7 +153,7 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 }
 
 func (c *Client) Start(ctx context.Context, req StartRequest) error {
-	_, err := c.lc.Start(ctx, &pb.StartRequest{Kind: string(c.kind), StateDir: req.StateDir, HostBroker: req.HostBroker})
+	_, err := c.lc.Start(ctx, &pb.StartRequest{Kind: string(c.kind), StateDir: req.StateDir, HostBroker: req.HostBroker, HostFeatures: req.HostFeatures})
 	return err
 }
 

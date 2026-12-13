@@ -232,7 +232,11 @@ type StartRequest struct {
 	StateDir string `protobuf:"bytes,2,opt,name=state_dir,json=stateDir,proto3" json:"state_dir,omitempty"`
 	// host_broker is the go-plugin broker id on which the host serves the
 	// kind's host services; zero when the host serves none for the kind.
-	HostBroker    uint32 `protobuf:"varint,3,opt,name=host_broker,json=hostBroker,proto3" json:"host_broker,omitempty"`
+	HostBroker uint32 `protobuf:"varint,3,opt,name=host_broker,json=hostBroker,proto3" json:"host_broker,omitempty"`
+	// host_features name what the host's services do beyond the first
+	// version of the kind's protocol, so a kind's SDK leans on none an older
+	// host lacks; the kind's SDK package names them.
+	HostFeatures  []string `protobuf:"bytes,4,rep,name=host_features,json=hostFeatures,proto3" json:"host_features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -286,6 +290,13 @@ func (x *StartRequest) GetHostBroker() uint32 {
 		return x.HostBroker
 	}
 	return 0
+}
+
+func (x *StartRequest) GetHostFeatures() []string {
+	if x != nil {
+		return x.HostFeatures
+	}
+	return nil
 }
 
 type StartResponse struct {
@@ -513,12 +524,13 @@ const file_wloop_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\"Y\n" +
 	"\x0eHealthResponse\x12/\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x17.wloop.plugin.v1.StatusR\x06status\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"`\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x85\x01\n" +
 	"\fStartRequest\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
 	"\tstate_dir\x18\x02 \x01(\tR\bstateDir\x12\x1f\n" +
 	"\vhost_broker\x18\x03 \x01(\rR\n" +
-	"hostBroker\"\x0f\n" +
+	"hostBroker\x12#\n" +
+	"\rhost_features\x18\x04 \x03(\tR\fhostFeatures\"\x0f\n" +
 	"\rStartResponse\"!\n" +
 	"\vStopRequest\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\"\x0e\n" +

@@ -99,11 +99,13 @@ func TestAPluginsAskIsMeteredUnderTheScopeItNames(t *testing.T) {
 	t.Fatalf("no job:extract:slack scope in %+v", reg.Totals())
 }
 
-// answeringAsker answers ans and keeps the last call it got.
+// answeringAsker answers ans and keeps the last call it got; it reads the system part apart, as claude does.
 type answeringAsker struct {
 	got *turns.Ask
 	ans turns.Answer
 }
+
+func (answeringAsker) ReadsSystem() {}
 
 func (a answeringAsker) Ask(_ context.Context, q turns.Ask) (turns.Answer, error) {
 	*a.got = q

@@ -51,9 +51,12 @@ type Asker struct {
 }
 
 var (
-	_ turns.Asker       = Asker{}
-	_ turns.AskingAgent = Agent{}
+	_ turns.SystemReader = Asker{}
+	_ turns.AskingAgent  = Agent{}
 )
+
+// ReadsSystem marks claude as reading Ask.System, which it appends to its system prompt.
+func (Asker) ReadsSystem() {}
 
 func (k Agent) Asker(dir string, models map[turns.Tier]string) (turns.Asker, error) {
 	if k.AskSh == nil {
