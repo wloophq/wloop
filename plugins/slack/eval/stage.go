@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -48,12 +49,12 @@ type Call struct {
 
 func keyPath(path string) string { return strings.TrimSuffix(path, ".json") + ".key.json" }
 
-// promptSHA hashes a call's system part only when it has one, so a call
-// without one keeps the key it had before system parts.
+// promptSHA hashes a call's system part, length-prefixed, only when it has
+// one, so a call without one keeps the key it had before system parts.
 func promptSHA(system, prompt, schema string) string {
 	in := prompt + "\x00" + schema
 	if system != "" {
-		in = system + "\x00" + in
+		in = strconv.Itoa(len(system)) + ":" + system + in
 	}
 	h := sha256.Sum256([]byte(in))
 	return hex.EncodeToString(h[:])

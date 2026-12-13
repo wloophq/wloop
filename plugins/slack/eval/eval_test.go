@@ -463,3 +463,13 @@ func TestFixturesAreSynthetic(t *testing.T) {
 		}
 	}
 }
+
+func TestAStageKeySeparatesTheSystemPartFromTheMessage(t *testing.T) {
+	const schema = `{"type":"object"}`
+	if promptSHA("rules\x00more", "message", schema) == promptSHA("rules", "more\x00message", schema) {
+		t.Error("two calls that split one text differently share a stage key")
+	}
+	if promptSHA("", "message", schema) != promptSHA("", "message", schema) || promptSHA("", "message", schema) == promptSHA("message", "", schema) {
+		t.Error("a key without a system part is not its own")
+	}
+}
