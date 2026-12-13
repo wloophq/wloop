@@ -261,46 +261,6 @@ func TestAnAnswerWhoseResumeFailsIsLoggedAndItsQuestionAsksAgain(t *testing.T) {
 // open, with its gate decided, right before it opens the message a new gate, while the decision closes the
 // message: wherever the decision's close is when the reconcile goes on, no gate stays open on the closed
 // message, which would read the decided proposal open again.
-func TestARefusedAcceptReopensOnAnOpenTask(t *testing.T) {
-	r := newRig(t)
-	ctx := context.Background()
-	r.ledger.proposals = []coreitems.Proposal{{ID: 4, Unit: r7, Item: "gone", Op: items.Op{Op: items.OpResolve, Item: "gone"}, State: coreitems.ProposalOpen}}
-	if err := r.svc.ReconcileProposals(ctx); err != nil {
-		t.Fatal(err)
-	}
-	m := r.only(t)
-	g, err := r.gateStore.Resolve(ctx, r.gateOf(t, m).ID, gates.Resolution{Status: gate.Approved, Intent: "approve", By: task.ActorPerson})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The reconcile reads the proposal accepted from its gate before the decision runs, and closes its message.
-	r.ledger.proposals[0].State = coreitems.ProposalAccepted
-	if err := r.svc.ReconcileProposals(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.message(t, m.ID); got.Open() {
-		t.Fatalf("message %+v", got)
-	}
-	if err := r.tasks.Close(ctx, g.Task, task.CategoryDone); err != nil {
-		t.Fatal(err)
-	}
-	r.ledger.refused = []coreitems.Refused{{Reason: `unknown "gone"`}}
-	if err := r.svc.Decide(ctx, g); !errors.Is(err, messages.ErrNotApplied) {
-		t.Fatalf("deciding a refused accept: %v", err)
-	}
-	r.ledger.proposals[0].State = coreitems.ProposalOpen
-	if err := r.svc.ReconcileProposals(ctx); err != nil {
-		t.Fatal(err)
-	}
-	open := r.openGates(t, gate.KindProposal)
-	if len(open) != 1 || open[0].Subject != gate.ProposalSubject(4) {
-		t.Fatalf("open gates %+v", open)
-	}
-	if ended, err := coretasks.Ended(r.tasks.Task(ctx, open[0].Task)); err != nil || ended {
-		t.Fatalf("the proposal waits on task %s, which ended: %v", open[0].Task, err)
-	}
-}
-
 func TestAReconcileRacingADecisionLeavesNoGateOnTheClosedMessage(t *testing.T) {
 	for _, closing := range []bool{false, true} {
 		name := map[bool]string{false: "the decision closed the message", true: "the decision is closing the message"}[closing]

@@ -65,6 +65,8 @@ type Gates interface {
 	Supersede(ctx context.Context, id int64, by task.Actor) error
 	SupersedeQuestion(ctx context.Context, id int64, settle func(context.Context) (bool, error)) (bool, error)
 	Where(ctx context.Context, q gates.Query) ([]gate.Gate, error)
+	// TaskOf is the task g opens on: its own when it names one, else the one its unit's gates go to now.
+	TaskOf(ctx context.Context, g gate.Gate) (task.ID, error)
 }
 
 // Intents names the intents whose questions an answer addresses, and the missing gate of each.
@@ -515,13 +517,7 @@ func (s *Service) gated(ctx context.Context, m message.Message) (message.Message
 	if g, ok, err := s.openGate(ctx, m); err != nil {
 		return m, err
 	} else if ok {
-		if !s.closedTask(ctx, g.Task) {
-			return m, nil
-		}
-		if err := s.Gates.Supersede(ctx, g.ID, task.ActorWorkflow); err != nil {
-			return m, fmt.Errorf("moving the gate of message %d off its closed task: %w", m.ID, err)
-		}
-		m.TaskID = ""
+		return s.movedOff(ctx, m, g)
 	}
 	if cur, ok, err := s.Store.Message(ctx, m.ID); err != nil {
 		return m, err
@@ -557,6 +553,58 @@ func (s *Service) gated(ctx context.Context, m message.Message) (message.Message
 	return s.Store.Upsert(ctx, m)
 }
 
+// movedOff is m with its open gate g moved off g's task when that task ended.
+func (s *Service) movedOff(ctx context.Context, m message.Message, g gate.Gate) (message.Message, error) {
+	moved, err := s.moveOff(ctx, g, nil)
+	if err != nil {
+		return m, fmt.Errorf("moving the gate of message %d off its closed task: %w", m.ID, err)
+	}
+	if moved.ID == g.ID {
+		return m, nil
+	}
+	if cur, ok, err := s.Store.Message(ctx, m.ID); err != nil {
+		return m, err
+	} else if !ok || !cur.Open() {
+		if err := s.Gates.Supersede(ctx, moved.ID, task.ActorWorkflow); err != nil && !errors.Is(err, gates.ErrResolved) {
+			return m, fmt.Errorf("superseding the gate of message %d, closed as it moved: %w", m.ID, err)
+		}
+		return m, nil
+	}
+	if m.Unit.IsZero() && moved.Task != "" {
+		if err := s.Tasks.Retitle(ctx, moved.Task, title(m.Text)); err != nil {
+			s.logf("messages: naming the task of message %d: %v", m.ID, err)
+		}
+	}
+	if moved.Task == "" || string(moved.Task) == m.TaskID {
+		return m, nil
+	}
+	m.TaskID = string(moved.Task)
+	return s.Store.Upsert(ctx, m)
+}
+
+// moveOff opens open gate g again, under p, on the task its unit's gates go to now, and supersedes it, when g's
+// task ended; it returns the gate left open. A gate whose unit's gates still go to its ended task, as a unit's
+// own task you dropped, stays where it is, so it does not move again on every reconcile.
+func (s *Service) moveOff(ctx context.Context, g gate.Gate, p gates.Policy) (gate.Gate, error) {
+	if !s.closedTask(ctx, g.Task) {
+		return g, nil
+	}
+	next := gate.Gate{Kind: g.Kind, Name: g.Name, Unit: g.Unit, Subject: g.Subject, Session: g.Session, Text: g.Text}
+	to, err := s.Gates.TaskOf(ctx, next)
+	if err != nil || to == g.Task {
+		return g, err
+	}
+	next.Task = to
+	opened, err := s.Gates.Open(ctx, next, p)
+	if err != nil {
+		return g, err
+	}
+	if err := s.Gates.Supersede(ctx, g.ID, task.ActorWorkflow); err != nil && !errors.Is(err, gates.ErrResolved) {
+		return opened, fmt.Errorf("superseding gate %d, moved to %d: %w", g.ID, opened.ID, err)
+	}
+	return opened, nil
+}
+
 // closedTask says whether task id is done, dropped or gone, where no list shows the gate it holds.
 func (s *Service) closedTask(ctx context.Context, id task.ID) bool {
 	if id == "" || s.Tasks == nil {
@@ -588,29 +636,30 @@ func (s *Service) ReconcileProposals(ctx context.Context) error {
 	if s.Ledger == nil {
 		return nil
 	}
-	gated, err := s.reconcileProposals(ctx)
-	return errors.Join(err, s.gate(ctx, gated))
+	gated, asked, err := s.reconcileProposals(ctx)
+	return errors.Join(err, s.gate(ctx, gated), s.holdAsked(ctx, asked))
 }
 
-func (s *Service) reconcileProposals(ctx context.Context) ([]message.Message, error) {
+// reconcileProposals returns the open messages to gate, and asked: the closed messages of the proposals still
+// open, which wait on their own gate since the ledger refused their approval.
+func (s *Service) reconcileProposals(ctx context.Context) (gated, asked []message.Message, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ran, stop := s.watchDecisions()
 	defer stop()
 	ps, err := s.Ledger.Proposals(ctx, coreitems.ProposalOpen)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	open, err := s.Store.Open(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pending := map[int64]bool{}
 	for _, p := range ps {
 		pending[p.ID] = true
 	}
 	var errs []error
-	var gated []message.Message
 	have := map[int64]bool{}
 	for _, m := range open {
 		if m.Origin.Kind != message.OriginLedger {
@@ -635,13 +684,38 @@ func (s *Service) reconcileProposals(ctx context.Context) ([]message.Message, er
 			continue
 		}
 		m, err := s.Store.Upsert(ctx, s.proposalMessage(p))
-		if err != nil {
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case m.Open():
+			gated = append(gated, m)
+		case !ran(p.ID):
+			asked = append(asked, m)
+		}
+	}
+	return gated, asked, errors.Join(errs...)
+}
+
+// holdAsked keeps the proposal of each of ms, closed, waiting on its own gate: one open on a task that ended
+// moves off it, and one the proposal lost opens again.
+func (s *Service) holdAsked(ctx context.Context, ms []message.Message) error {
+	if len(ms) == 0 {
+		return nil
+	}
+	s.gating.Lock()
+	defer s.gating.Unlock()
+	var errs []error
+	for _, m := range ms {
+		if g, ok, err := s.openGate(ctx, m); err != nil || ok {
+			if err == nil {
+				_, err = s.moveOff(ctx, g, holdForPerson{})
+			}
 			errs = append(errs, err)
 			continue
 		}
-		gated = append(gated, m)
+		errs = append(errs, s.hold(ctx, gate.Gate{Kind: gate.KindProposal, Unit: m.Unit, Subject: gate.ProposalSubject(m.Origin.Proposal)}))
 	}
-	return gated, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // decidingProposal marks item proposal id as being decided until done runs. Its gate reads decided as soon as
@@ -1056,8 +1130,7 @@ func (s *Service) ledgerMessage(ctx context.Context, g gate.Gate) (message.Messa
 // ErrNotApplied is an approved proposal whose operations the ledger refused: it stays open, on a new gate.
 var ErrNotApplied = errors.New("the approved proposal was not applied")
 
-// notApplied opens g again, held for a person, so the proposal res refused reads open, and says why. A task that
-// ended since g opened takes no new gate, so g opens on its unit's open task.
+// notApplied opens g again, held for a person (hold), so the proposal res refused reads open, and says why.
 func (s *Service) notApplied(ctx context.Context, g gate.Gate, res coreitems.Result) error {
 	why := make([]string, len(res.Refused))
 	for i, r := range res.Refused {
@@ -1066,19 +1139,31 @@ func (s *Service) notApplied(ctx context.Context, g gate.Gate, res coreitems.Res
 	err := fmt.Errorf("%w: %s", ErrNotApplied, strings.Join(why, "; "))
 	s.gating.Lock()
 	defer s.gating.Unlock()
-	open, oerr := s.Gates.Where(ctx, gates.Query{Kind: gate.KindProposal, Unit: g.Unit})
-	if oerr != nil {
-		return errors.Join(err, oerr)
+	if oerr := s.hold(ctx, g); oerr != nil {
+		return errors.Join(err, fmt.Errorf("opening its gate again: %w", oerr))
 	}
-	if slices.ContainsFunc(open, func(o gate.Gate) bool { return o.Unit == g.Unit && o.Subject == g.Subject }) {
+	return err
+}
+
+// hold opens proposal gate g, held for a person, unless one of its subject is open on its unit, which moves off
+// its task if that ended. g opens off a task that ended, and not at all when its unit is a task that ended, as
+// OpenMissing does. Callers hold gating.
+func (s *Service) hold(ctx context.Context, g gate.Gate) error {
+	open, err := s.Gates.Where(ctx, gates.Query{Kind: g.Kind, Unit: g.Unit})
+	if err != nil {
 		return err
+	}
+	if i := slices.IndexFunc(open, func(o gate.Gate) bool { return o.Unit == g.Unit && o.Subject == g.Subject }); i >= 0 {
+		_, err := s.moveOff(ctx, open[i], holdForPerson{})
+		return err
+	}
+	if own, ok := task.IDOf(g.Unit); ok && s.closedTask(ctx, own) {
+		return nil
 	}
 	if s.closedTask(ctx, g.Task) {
 		g.Task = ""
 	}
-	if _, oerr := s.Gates.Open(ctx, g, holdForPerson{}); oerr != nil {
-		return errors.Join(err, fmt.Errorf("opening its gate again: %w", oerr))
-	}
+	_, err = s.Gates.Open(ctx, g, holdForPerson{})
 	return err
 }
 

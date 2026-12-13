@@ -197,6 +197,10 @@ func (g gateTasks) Open(ctx context.Context, r coretasks.OpenRequest) (task.Task
 	return g.svc.Open(ctx, r)
 }
 
+func (g gateTasks) ReopenOwn(ctx context.Context, u unit.Unit) (task.ID, bool, error) {
+	return g.svc.ReopenOwn(ctx, u)
+}
+
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{books: turnstest.NewStore(), reg: turnstest.NewRegistry(), sess: turnstest.NewSessions(), msgs: messagestest.New(),
