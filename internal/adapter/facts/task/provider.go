@@ -173,7 +173,8 @@ func (p *Provider) enabledFor(e task.Task) bool {
 }
 
 // List is every listed task, by id, and keeps the earliest time after now
-// of a check_on property or of a nudge's quiet time ending, for Due.
+// of a check_on property, of a nudge's quiet time ending or of a task
+// turning overdue, for Due.
 func (p *Provider) List(ctx context.Context, _ unit.ProviderID) ([]unit.Unit, error) {
 	es, err := p.d.Tasks.Tasks(ctx, task.Query{})
 	if err != nil {
@@ -187,7 +188,7 @@ func (p *Provider) List(ctx context.Context, _ unit.ProviderID) ([]unit.Unit, er
 			continue
 		}
 		out = append(out, task.UnitOf(e.ID))
-		for _, t := range []time.Time{e.Prop(task.PropCheckOn).Time, quietUntil(e, s)} {
+		for _, t := range []time.Time{e.Prop(task.PropCheckOn).Time, quietUntil(e, s), p.overdueFrom(e)} {
 			if t.After(now) && (due.IsZero() || t.Before(due)) {
 				due = t
 			}
@@ -198,6 +199,19 @@ func (p *Provider) List(ctx context.Context, _ unit.ProviderID) ([]unit.Unit, er
 	p.due = due
 	p.mu.Unlock()
 	return out, nil
+}
+
+// overdueFrom is when e turns overdue: task.OverdueFrom of its property of
+// role deadline, in the clock's zone; zero when it has none.
+func (p *Provider) overdueFrom(e task.Task) time.Time {
+	if p.d.RoleProp == nil {
+		return time.Time{}
+	}
+	name := p.d.RoleProp(task.RoleDeadline)
+	if name == "" {
+		return time.Time{}
+	}
+	return task.OverdueFrom(e.Prop(name).Time, p.d.Clock.Now().Location())
 }
 
 // Due is the earliest time the last List saw ahead.
@@ -373,9 +387,9 @@ func (p *Provider) base(ctx context.Context, e task.Task) (workflow.Facts, error
 		if name := p.d.RoleProp(task.RolePromise); name != "" {
 			f["task.promised"] = e.Prop(name).Time
 		}
-		if name := p.d.RoleProp(task.RoleDeadline); name != "" {
-			due := e.Prop(name).Time
-			f["task.overdue"] = e.Open() && !due.IsZero() && !due.After(p.d.Clock.Now())
+		if p.d.RoleProp(task.RoleDeadline) != "" {
+			from := p.overdueFrom(e)
+			f["task.overdue"] = e.Open() && !from.IsZero() && !from.After(p.d.Clock.Now())
 		}
 	}
 	if p.d.Props != nil {

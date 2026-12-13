@@ -185,13 +185,26 @@ func TestReconcileIsIdempotent(t *testing.T) {
 func TestItemDeadlineParses(t *testing.T) {
 	cases := map[string]time.Time{
 		"2026-10-30T12:00:00Z": time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
-		"2026-10-30":           time.Date(2026, 10, 30, 18, 0, 0, 0, brt),
+		"2026-10-30":           time.Date(2026, 10, 30, 0, 0, 0, 0, brt),
 		"next week":            {},
 	}
 	for in, want := range cases {
 		its := []items.Item{item("a", func(it *items.Item) { it.Deadline = in })}
 		if e := only(t, reconcile(t, facts(), its, nil, now)); !e.Prop("due").Time.Equal(want) {
 			t.Errorf("%q: deadline %v, want %v", in, e.Prop("due").Time, want)
+		}
+	}
+}
+
+func TestATasksDueIsTheDeadlineThatPassesFirst(t *testing.T) {
+	its := []items.Item{
+		item("a", keyed, func(it *items.Item) { it.Deadline = "2026-10-30" }),
+		item("b", keyed, func(it *items.Item) { it.Deadline = "2026-10-30T15:00:00-03:00" }),
+	}
+	for _, its := range [][]items.Item{its, {its[1], its[0]}} {
+		e := only(t, reconcile(t, facts(), its, nil, now))
+		if want := time.Date(2026, 10, 30, 15, 0, 0, 0, brt); !e.Prop("due").Time.Equal(want) {
+			t.Errorf("due %v, want the 15:00 deadline, which passes before the day does", e.Prop("due").Time)
 		}
 	}
 }
