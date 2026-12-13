@@ -135,8 +135,8 @@ func TestTasksSinceStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Full || !slices.Equal(taskIDs(page.Tasks), []task.ID{"t-a", "t-b"}) || len(page.Removed) != 0 {
-		t.Fatalf("page tasks %v removed %v full %v", taskIDs(page.Tasks), page.Removed, page.Full)
+	if page.Full || !slices.Equal(taskIDs(page.Tasks), []task.ID{"t-a", "t-b"}) || len(page.Order) != 0 {
+		t.Fatalf("page tasks %v order %v full %v", taskIDs(page.Tasks), page.Order, page.Full)
 	}
 	other, err := s.TasksSince(ctx, task.Query{All: true}, coretasks.Since{Epoch: "another", Rev: page.Rev})
 	if err != nil || !other.Full || len(other.Tasks) != 3 {

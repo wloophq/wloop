@@ -135,9 +135,12 @@ func (f *fakeDaemon) TasksSince(_ context.Context, q client.TaskQuery, since api
 		specs = f.viewsCat.Version
 	}
 	if since == (api.Since{}) || since.Epoch != "g1" {
-		return api.TasksPage{Epoch: "g1", Rev: f.taskRev, Full: true, Tasks: slices.Clone(f.tasks[q.View]), Removed: []string{}, Counters: f.counters, Specs: specs}, nil
+		return api.TasksPage{Epoch: "g1", Rev: f.taskRev, Full: true, Tasks: slices.Clone(f.tasks[q.View]), Counters: f.counters, Specs: specs}, nil
 	}
-	page := api.TasksPage{Epoch: "g1", Rev: f.taskRev, Tasks: f.taskDelta[q.View], Removed: []string{}, Counters: f.counters, Specs: specs}
+	page := api.TasksPage{Epoch: "g1", Rev: f.taskRev, Tasks: f.taskDelta[q.View], Order: []string{}, Counters: f.counters, Specs: specs}
+	for _, e := range f.tasks[q.View] {
+		page.Order = append(page.Order, e.ID)
+	}
 	delete(f.taskDelta, q.View)
 	return page, nil
 }
@@ -239,11 +242,19 @@ func (f *fakeDaemon) Keys(_ context.Context, surface string) (api.KeysResponse, 
 	return api.KeysResponse{Bindings: servedKeys(f.specs)}, nil
 }
 
-// changeTasks makes the daemon hold delta for view at the next position
-// and announces it with the counters and units, as the tasks feed does.
+// changeTasks makes the daemon hold delta for view at the next position,
+// each task of it in place of the view's own of its id or after them, and
+// announces it with the counters and units, as the tasks feed does.
 func (f *fakeDaemon) changeTasks(view string, delta []api.TaskView, c api.Counters, units ...unit.Unit) {
 	f.mu.Lock()
 	f.taskRev++
+	for _, e := range delta {
+		if i := slices.IndexFunc(f.tasks[view], func(x api.TaskView) bool { return x.ID == e.ID }); i >= 0 {
+			f.tasks[view][i] = e
+		} else {
+			f.tasks[view] = append(f.tasks[view], e)
+		}
+	}
 	if f.taskDelta == nil {
 		f.taskDelta = map[string][]api.TaskView{}
 	}

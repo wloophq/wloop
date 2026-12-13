@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -199,6 +201,7 @@ const (
 	readQueue    = "/api/queue"
 	readHome     = api.HomePath
 	readNeedsYou = api.TasksPath + "?view=needs-you"
+	readInbox    = api.TasksPath + "?view=inbox"
 )
 
 // read serves GET path on h under ctx.
@@ -211,6 +214,21 @@ func read(tb testing.TB, ctx context.Context, h http.Handler, path string) {
 	if rec.Code != http.StatusOK {
 		tb.Errorf("GET %s: %d: %s", path, rec.Code, rec.Body)
 	}
+}
+
+// since is the page of path since the position a whole read of it gives, as a client that holds the list asks
+// for it on an event.
+func since(tb testing.TB, h http.Handler, path string) string {
+	tb.Helper()
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set(api.Header, api.Version)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var p api.TasksPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || p.Epoch == "" {
+		tb.Fatalf("GET %s: %d %v", path, rec.Code, err)
+	}
+	return path + "&since=" + url.QueryEscape(api.Since{Epoch: p.Epoch, Rev: p.Rev}.String())
 }
 
 // burst is what three clients read after one event: the Needs-you reads in parallel, with a search beside them.
@@ -238,6 +256,7 @@ func BenchmarkReads(b *testing.B) {
 func benchmarkReads(b *testing.B, s cockpitShape) {
 	h, log := readsDaemon(b, s)
 	cold := func() { log.Note(port.TopicTasks) }
+	inboxSince := since(b, h, readInbox)
 	for _, c := range []struct {
 		name string
 		prep func()
@@ -247,6 +266,7 @@ func benchmarkReads(b *testing.B, s cockpitShape) {
 		{"search-cold", cold, func(ctx context.Context) { read(b, ctx, h, readSearch) }},
 		{"queue-cold", cold, func(ctx context.Context) { read(b, ctx, h, readQueue) }},
 		{"tasks-needs-you-cold", cold, func(ctx context.Context) { read(b, ctx, h, readNeedsYou) }},
+		{"tasks-inbox-since-cold", cold, func(ctx context.Context) { read(b, ctx, h, inboxSince) }},
 		{"burst", cold, func(ctx context.Context) { burst(b, ctx, h) }},
 	} {
 		b.Run(c.name, func(b *testing.B) {

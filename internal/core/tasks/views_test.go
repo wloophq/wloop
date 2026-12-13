@@ -22,8 +22,8 @@ func pageIDs(es []task.Task) []task.ID {
 }
 
 // TestTasksSincePagesAView checks that a paged view's page since a position lists the tasks written after it
-// that are in the view and removes those written that are not, and that a view reading more than a task's own
-// fields is served whole.
+// that are in the view and orders the view without those written that are not, and that a view reading more
+// than a task's own fields is served whole.
 func TestTasksSincePagesAView(t *testing.T) {
 	ctx := context.Background()
 	r := newRig()
@@ -49,7 +49,7 @@ func TestTasksSincePagesAView(t *testing.T) {
 	}
 	page, err := r.svc.TasksSince(ctx, task.Query{View: "inbox"}, coretasks.Since{Epoch: first.Epoch, Rev: first.Rev}, nil)
 	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"a"}) || page.Tasks[0].Title != "a2" ||
-		!slices.Equal(page.Removed, []task.ID{"b"}) || page.Rev <= first.Rev || page.Counters.Views["inbox"] != 1 {
+		!slices.Equal(page.Order, []task.ID{"a"}) || page.Rev <= first.Rev || page.Counters.Views["inbox"] != 1 {
 		t.Fatalf("inbox since %+v %v", page, err)
 	}
 	again, err := r.svc.TasksSince(ctx, task.Query{View: "owed"}, coretasks.Since{Epoch: owed.Epoch, Rev: owed.Rev}, nil)
@@ -62,7 +62,7 @@ func TestTasksSincePagesAView(t *testing.T) {
 }
 
 // TestTasksSinceResendsTheTasksHoldingAMovedUnit checks that a paged view's page since a position also lists
-// the tasks holding a unit the caller names, as their own or an item's, and removes those out of the view.
+// the tasks holding a unit the caller names, as their own or an item's, but those out of the view.
 func TestTasksSinceResendsTheTasksHoldingAMovedUnit(t *testing.T) {
 	ctx := context.Background()
 	r := newRig()
@@ -77,11 +77,65 @@ func TestTasksSinceResendsTheTasksHoldingAMovedUnit(t *testing.T) {
 	}
 	since := coretasks.Since{Epoch: first.Epoch, Rev: first.Rev}
 	page, err := r.svc.TasksSince(ctx, task.Query{View: "inbox"}, since, []unit.Unit{pr, thread, task.UnitOf("d")})
-	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"a", "b", "d"}) || !slices.Equal(page.Removed, []task.ID{"c"}) {
+	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"a", "b", "d"}) || !slices.Equal(page.Order, []task.ID{"a", "b", "d"}) {
 		t.Fatalf("the page since naming the units: %+v %v", page, err)
 	}
-	if page, err := r.svc.TasksSince(ctx, task.Query{View: "inbox"}, since, nil); err != nil || len(page.Tasks) != 0 || len(page.Removed) != 0 {
+	if page, err := r.svc.TasksSince(ctx, task.Query{View: "inbox"}, since, nil); err != nil || len(page.Tasks) != 0 || !slices.Equal(page.Order, []task.ID{"a", "b", "d"}) {
 		t.Fatalf("the page since naming none: %+v %v", page, err)
+	}
+}
+
+// TestTasksSinceOrdersASortedPagedView checks that a paged view's page since a position carries the view's
+// order, its tasks as a whole read lists them, so a client that places the tasks it holds by it keeps the view's
+// sort across a task whose due moves, one that comes in and one that leaves.
+func TestTasksSinceOrdersASortedPagedView(t *testing.T) {
+	ctx := context.Background()
+	r := newRig()
+	byDue := func(_ context.Context, view string, ts []task.Task) error {
+		if view == "inbox" {
+			slices.SortStableFunc(ts, func(a, b task.Task) int {
+				x, y := a.Prop("due").Time, b.Prop("due").Time
+				if x.IsZero() != y.IsZero() {
+					return btoi(x.IsZero()) - btoi(y.IsZero())
+				}
+				return x.Compare(y)
+			})
+		}
+		return nil
+	}
+	svc := coretasks.New(coretasks.Deps{Store: r.store, Items: r.items, Facts: r.facts, Me: me, Clock: r.clock, States: taskstest.BundledStates,
+		Authority: taskstest.BundledStates.Authority, Wakes: r.wakes, Views: r.lens.Views, ViewEval: r.lens.Eval, ViewSort: byDue})
+	dated := func(id task.ID, created time.Duration, due time.Duration) task.Task {
+		e := task.Task{ID: id, State: "inbox", Category: task.CategoryInbox, Created: t0.Add(created), Updated: t0.Add(created), Props: task.Props{}}
+		if due > 0 {
+			e.Props["due"] = task.Value{Time: t0.Add(due)}
+		}
+		return e
+	}
+	r.put(t, dated("a", 0, 0))
+	r.put(t, dated("b", time.Second, 48*time.Hour))
+	r.put(t, dated("c", 2*time.Second, 24*time.Hour))
+	first, err := svc.TasksSince(ctx, task.Query{View: "inbox"}, coretasks.Since{}, nil)
+	if err != nil || !first.Full || !slices.Equal(pageIDs(first.Tasks), []task.ID{"c", "b", "a"}) {
+		t.Fatalf("first page %v %v", pageIDs(first.Tasks), err)
+	}
+	b := r.task(t, "b")
+	b.Props = task.Props{"due": task.Value{Time: t0.Add(12 * time.Hour)}}
+	b.Updated = t0.Add(time.Minute)
+	if err := r.store.Apply(ctx, []task.Change{{Op: task.OpUpdate, Task: b}}); err != nil {
+		t.Fatal(err)
+	}
+	r.put(t, dated("d", 3*time.Second, 36*time.Hour))
+	if _, err := svc.Do(ctx, "c", coretasks.Request{Actor: task.ActorPerson, Verb: task.VerbNext}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := svc.TasksSince(ctx, task.Query{View: "inbox"}, coretasks.Since{Epoch: first.Epoch, Rev: first.Rev}, nil)
+	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"b", "d"}) || !slices.Equal(page.Order, []task.ID{"b", "d", "a"}) {
+		t.Fatalf("the page since: tasks %v order %v full %v %v", pageIDs(page.Tasks), page.Order, page.Full, err)
+	}
+	whole, err := svc.TasksSince(ctx, task.Query{View: "inbox"}, coretasks.Since{}, nil)
+	if err != nil || !slices.Equal(pageIDs(whole.Tasks), page.Order) {
+		t.Fatalf("a whole read lists %v, the page's order %v %v", pageIDs(whole.Tasks), page.Order, err)
 	}
 }
 

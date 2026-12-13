@@ -257,8 +257,12 @@ func TestTasksSinceIsIncremental(t *testing.T) {
 	}
 	since := func(p api.TasksPage) string { return api.Since{Epoch: p.Epoch, Rev: p.Rev}.String() }
 	got := r.page(t, "view=inbox&since="+url.QueryEscape(since(inbox)))
-	if got.Full || len(got.Tasks) != 0 || !slices.Equal(got.Removed, []string{"t-4"}) || got.Rev != inbox.Rev+1 {
+	left := slices.DeleteFunc(taskIDs(inbox.Tasks), func(id string) bool { return id == "t-4" })
+	if got.Full || len(got.Tasks) != 0 || !slices.Equal(got.Order, left) || len(left) != len(inbox.Tasks)-1 || got.Rev != inbox.Rev+1 {
 		t.Fatalf("inbox since: %+v", got)
+	}
+	if inbox.Order != nil {
+		t.Fatalf("a whole page carries an order: %v", inbox.Order)
 	}
 	got = r.page(t, "view=next&since="+url.QueryEscape(since(needs)))
 	if !got.Full || !slices.Contains(taskIDs(got.Tasks), "t-4") || len(got.Tasks) != len(needs.Tasks)+1 {

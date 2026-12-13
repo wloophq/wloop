@@ -242,7 +242,7 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		writeTasksError(w, err)
 		return
 	}
-	page := api.TasksPage{Epoch: p.Epoch, Rev: p.Rev, Full: p.Full, Tasks: []api.TaskView{}, Removed: []string{}, Counters: wireCounters(p.Counters),
+	page := api.TasksPage{Epoch: p.Epoch, Rev: p.Rev, Full: p.Full, Tasks: []api.TaskView{}, Counters: wireCounters(p.Counters),
 		Loading: s.loading(), Specs: s.viewsCatalog().Version}
 	if p.Pass != nil {
 		ctx = coretasks.WithPass(ctx, p.Pass)
@@ -260,8 +260,11 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		page.Tasks = append(page.Tasks, v)
 	}
-	for _, id := range p.Removed {
-		page.Removed = append(page.Removed, string(id))
+	if !p.Full {
+		page.Order = make([]string, 0, len(p.Order))
+		for _, id := range p.Order {
+			page.Order = append(page.Order, string(id))
+		}
 	}
 	gs, err := s.gatesIn(ctx, string(view))
 	if err != nil {

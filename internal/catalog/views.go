@@ -103,12 +103,11 @@ func ownFact(name string) bool {
 		strings.HasPrefix(name, builtin.PropPrefix) || strings.HasPrefix(name, builtin.PropByPrefix)
 }
 
-// Paged says whether view id of def can be paged since a position: it reads only a task's own facts, and not
-// the time, so a write of the task is all that moves it in or out, and it has no sort, since a client merges a
-// page into the order it holds.
+// Paged says whether view id of def can be paged since a position: its when, group and sort read only a task's
+// own facts, and not the time, so a write of the task is all that moves it in, out or within the view's order.
 func Paged(def intentload.ViewsDef, id string) bool {
 	v, _ := def.View(id)
-	return OwnFacts(def, id) && len(v.Sort) == 0 && (v.When == nil || !expr.ReadsNow(v.When))
+	return OwnFacts(def, id) && (v.When == nil || !expr.ReadsNow(v.When))
 }
 
 // Sort orders ts, stably, by the facts view id of def sorts by, each task's facts as facts reads them; a

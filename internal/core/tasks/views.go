@@ -16,9 +16,9 @@ import (
 
 // ViewSpec is a view of the profile as the service lists it. Over is what it lists: task.OverTasks, the stored
 // tasks ViewEval places in it, or another, which the ViewSource registered for it serves. Paged says its
-// predicate reads only what a write of the task itself moves, and not the time, so a page since a position lists
-// only the tasks written after it; any other view is served Full. HideDisabled leaves out the tasks whose units
-// are all of a disabled plugin.
+// predicate and its sort read only what a write of the task itself moves, and not the time, so a page since a
+// position lists only the tasks written after it, with the view's order; any other view is served Full.
+// HideDisabled leaves out the tasks whose units are all of a disabled plugin.
 type ViewSpec struct {
 	ID           task.View
 	Over         string
@@ -574,8 +574,8 @@ func (s *Service) counts(ctx context.Context, area string, all []task.Task, keep
 }
 
 // TasksSince is q's page after since with the counters of q's area. A paged view's page from the same epoch
-// lists the tasks written after since and the tasks holding one of units that are in the view, and removes
-// those that are not; any other view's page is Full, at the store's position.
+// lists the tasks written after since and the tasks holding one of units that are in the view, and orders
+// every task of the view; any other view's page is Full, at the store's position.
 func (s *Service) TasksSince(ctx context.Context, q task.Query, since Since, units []unit.Unit) (Page, error) {
 	spec, err := s.spec(q.View)
 	if err != nil {
@@ -598,13 +598,13 @@ func (s *Service) TasksSince(ctx context.Context, q task.Query, since Since, uni
 	ctx = WithPass(ctx, pass)
 	switch {
 	case spec.Over != task.OverTasks:
-		p.Full, p.Removed = true, nil
+		p.Full = true
 		p.Tasks, err = s.sourced(ctx, spec, q)
 	case p.Full || !spec.Paged:
-		p.Full, p.Removed = true, nil
+		p.Full = true
 		p.Tasks, err = s.list(ctx, spec, q, all)
 	default:
-		p.Tasks, p.Removed, err = s.delta(ctx, spec, q, withHolding(p.Tasks, all, units))
+		p.Tasks, p.Order, err = s.delta(ctx, spec, q, all, withHolding(p.Tasks, all, units))
 	}
 	if err != nil {
 		return Page{}, err
@@ -688,20 +688,22 @@ func (n Snapshot) Counts(ctx context.Context, area string) (task.Counters, error
 	return n.s.counts(WithPass(ctx, n.pass), area, n.pass.Tasks, nil)
 }
 
-// delta splits the tasks written since a position into those in the paged view and the ids of those not.
-func (s *Service) delta(ctx context.Context, spec ViewSpec, q task.Query, changed []task.Task) (in []task.Task, removed []task.ID, err error) {
-	hidden := s.hiderFor(spec)
+// delta is the order of q's view over all and, in that order, those of changed that are in it.
+func (s *Service) delta(ctx context.Context, spec ViewSpec, q task.Query, all, changed []task.Task) (in []task.Task, order []task.ID, err error) {
+	listed, err := s.list(ctx, spec, q, all)
+	if err != nil {
+		return nil, nil, err
+	}
+	written := make(map[task.ID]bool, len(changed))
 	for _, e := range changed {
-		ok, err := s.in(ctx, spec, q, e, hidden)
-		if err != nil {
-			return nil, nil, err
-		}
-		if ok {
+		written[e.ID] = true
+	}
+	order = make([]task.ID, 0, len(listed))
+	for _, e := range listed {
+		order = append(order, e.ID)
+		if written[e.ID] {
 			in = append(in, e)
-		} else {
-			removed = append(removed, e.ID)
 		}
 	}
-	baseOrder(in)
-	return in, removed, nil
+	return in, order, nil
 }

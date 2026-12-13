@@ -324,8 +324,7 @@ show_max = 2
 # Needs you is drawn as the queue of every decision kind. With no when of
 # its own it lists the tasks of the views decisions.toml's kinds name, so
 # it lists what the queue walks. The views of your work list the soonest
-# due first, the undated after; Inbox and Focus keep no sort, so they page
-# since a position.
+# due first, the undated after.
 [views.needs-you]
 label         = "Needs you"
 summary       = "What waits on you, one decision at a time: questions first, then drafts to send, plans, steps and the rest."
@@ -352,6 +351,7 @@ summary       = "What nobody has clarified yet; once clarified, a task leaves fo
 empty         = "Inbox zero: everything is clarified."
 key           = "g i"
 when          = "task.category == 'inbox'"
+sort          = "task.prop.due"
 hide_disabled = true
 section       = "What's on you"
 
@@ -361,6 +361,7 @@ summary       = "The tasks you marked to focus on."
 empty         = "Nothing in focus: mark a task to focus on it."
 key           = "g f"
 when          = "task.prop.focus == 'on' && !(task.category in ['done', 'dropped'])"
+sort          = "task.prop.due"
 hide_disabled = true
 section       = "What's on you"
 

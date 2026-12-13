@@ -148,8 +148,11 @@ func TestOnlyAViewOverATasksOwnFieldsIsPaged(t *testing.T) {
 	if want := []string{"inbox", "focus", "projects", "someday"}; !slices.Equal(paged, want) {
 		t.Errorf("paged views %v, want %v", paged, want)
 	}
-	if sorted := userViews(t, "[views.dated]\nlabel = \"Dated\"\nsummary = \"s\"\nwhen = \"task.category == 'inbox'\"\nsort = \"task.prop.due\"\n"); !OwnFacts(sorted.Views, "dated") || Paged(sorted.Views, "dated") {
-		t.Error("a sorted view is paged, though a page since a position keeps the order the client holds")
+	if sorted := userViews(t, "[views.dated]\nlabel = \"Dated\"\nsummary = \"s\"\nwhen = \"task.category == 'inbox'\"\nsort = \"task.prop.due\"\n"); !Paged(sorted.Views, "dated") {
+		t.Error("a view sorted by a task's own field is served whole, though a page since a position carries the view's order")
+	}
+	if byOther := userViews(t, "[views.dated]\nlabel = \"Dated\"\nsummary = \"s\"\nwhen = \"task.category == 'inbox'\"\nsort = \"task.overdue\"\n"); Paged(byOther.Views, "dated") {
+		t.Error("a view sorted by a fact a write of the task does not move is paged")
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, intentload.ViewsFile), []byte("[views.overdue]\nlabel = \"Overdue\"\nsummary = \"s\"\nwhen = \"task.prop.due > timestamp(0) && task.prop.due < now\"\n"), 0o600); err != nil {
@@ -342,7 +345,7 @@ sort = "-task.prop.due"
 
 func TestTheViewsOfYourWorkListTheSoonestDueFirst(t *testing.T) {
 	l := bundled(t)
-	for _, v := range []string{"needs-you", "next", "fits-now", "decide-answer", "decide-send-draft", "decide-act"} {
+	for _, v := range []string{"needs-you", "next", "inbox", "focus", "fits-now", "decide-answer", "decide-send-draft", "decide-act"} {
 		if got := sortedIDs(t, l, v, dated); !slices.Equal(got, []task.ID{"c", "a", "b"}) {
 			t.Errorf("%s lists %v, want the soonest due first and the undated last", v, got)
 		}

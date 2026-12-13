@@ -748,6 +748,37 @@ func TestTasksFollowChanges(t *testing.T) {
 	})
 }
 
+// TestATaskSetPlacesItsTasksByTheDaemonsOrder checks that a page since a position puts the tasks a set holds
+// in the order the page gives: a task whose sort key moved goes where the daemon lists it, a new one where it
+// sorts, and one the order leaves out goes; an order naming a task the set holds nowhere is refused, so the
+// set reads its view whole.
+func TestATaskSetPlacesItsTasksByTheDaemonsOrder(t *testing.T) {
+	ids := func(s *taskSet) []string {
+		var out []string
+		for _, e := range s.list() {
+			out = append(out, e.ID)
+		}
+		return out
+	}
+	s := &taskSet{}
+	if !s.apply(api.TasksPage{Epoch: "g1", Rev: 1, Full: true, Tasks: []api.TaskView{task("a", "A", "inbox"), task("b", "B", "inbox"), task("c", "C", "inbox")}}) {
+		t.Fatal("a full page refused")
+	}
+	moved := task("c", "C, due sooner", "inbox")
+	if !s.apply(api.TasksPage{Epoch: "g1", Rev: 2, Tasks: []api.TaskView{moved, task("d", "D", "inbox")}, Order: []string{"c", "a", "d"}}) {
+		t.Fatal("a page since refused")
+	}
+	if got := ids(s); !slices.Equal(got, []string{"c", "a", "d"}) || s.list()[0].Title != "C, due sooner" {
+		t.Fatalf("after the page since: %v", got)
+	}
+	if s.apply(api.TasksPage{Epoch: "g1", Rev: 3, Order: []string{"c", "z"}}) {
+		t.Fatal("an order naming a task the set holds nowhere was taken")
+	}
+	if !s.apply(api.TasksPage{Epoch: "g1", Rev: 4, Order: []string{}}) || len(s.list()) != 0 {
+		t.Fatalf("an empty order leaves %v", ids(s))
+	}
+}
+
 func (f *fakeDaemon) asks() []taskAsk {
 	f.mu.Lock()
 	defer f.mu.Unlock()

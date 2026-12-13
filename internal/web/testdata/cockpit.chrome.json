@@ -6167,6 +6167,7 @@
     "summary": "What nobody has clarified yet; once clarified, a task leaves for good.",
     "empty": "Inbox zero: everything is clarified.",
     "when": "task.category == 'inbox'",
+    "sort": "task.prop.due",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -6177,6 +6178,7 @@
     "summary": "The tasks you marked to focus on.",
     "empty": "Nothing in focus: mark a task to focus on it.",
     "when": "task.prop.focus == 'on' \u0026\u0026 !(task.category in ['done', 'dropped'])",
+    "sort": "task.prop.due",
     "over": "tasks",
     "rail": false,
     "layout": "list"

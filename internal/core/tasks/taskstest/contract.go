@@ -193,7 +193,7 @@ func Contract(t *testing.T, open func(t *testing.T) coretasks.Store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if page.Full || !slices.Equal(ids(page.Tasks), []task.ID{"t-a", "t-b"}) || page.Tasks[0].Title != "a2" || len(page.Removed) != 0 || page.Rev <= first.Rev {
+		if page.Full || !slices.Equal(ids(page.Tasks), []task.ID{"t-a", "t-b"}) || page.Tasks[0].Title != "a2" || len(page.Order) != 0 || page.Rev <= first.Rev {
 			t.Fatalf("page %+v", page)
 		}
 		if again, err := s.TasksSince(ctx, q, coretasks.Since{Epoch: page.Epoch, Rev: page.Rev}); err != nil || again.Full || len(again.Tasks) != 0 {
