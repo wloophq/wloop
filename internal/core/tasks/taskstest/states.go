@@ -2,10 +2,12 @@ package taskstest
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/wloophq/wloop/internal/domain/gate"
 	"github.com/wloophq/wloop/internal/domain/task"
+	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
 // BundledStates are the bundled profile's states and verb transitions, for tests that run the service with no
@@ -133,6 +135,25 @@ func (bundledStates) PropOf(r task.Role) (string, []string) {
 func (bundledStates) Opens(f task.ItemFacts) (bool, error) {
 	return f.UnitProvider != "slack" && (f.Held && f.Waits && !f.UnitKey ||
 		(f.Waits || f.UnitKey) && (f.RequestedByMe || f.AssignedToMe || f.UnitFollowed)), nil
+}
+
+// Ready is the bundled opens.ready.
+func (bundledStates) Ready(f task.ItemFacts) (bool, error) {
+	return f.UnitProvider == "slack" && f.SelfAssigned && f.Kind != "decision", nil
+}
+
+// UnitTask is the bundled unit_task.providers.
+func (bundledStates) UnitTask(p unit.ProviderID) bool { return p == "slack" }
+
+// ReopensDropped is the bundled unit_task.reopen_dropped.
+func (bundledStates) ReopensDropped(p unit.ProviderID) bool { return p == "slack" }
+
+// AsksTitle is the bundled derived.title, which the core may not render.
+func (bundledStates) AsksTitle(first string, more int) string {
+	if more == 0 {
+		return first
+	}
+	return fmt.Sprintf("%s (+%d more)", first, more)
 }
 
 // byWorkflowGate are the bundled verbs a workflow runs only through their gate, each the gate named as the verb.

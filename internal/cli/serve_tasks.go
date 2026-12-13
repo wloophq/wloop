@@ -116,6 +116,27 @@ func (p profileStates) Opens(f task.ItemFacts) (bool, error) {
 	return p.e.loadedIntents().Tasks.Opens(f)
 }
 
+func (p profileStates) Ready(f task.ItemFacts) (bool, error) {
+	return p.e.loadedIntents().Tasks.Ready(f)
+}
+
+func (p profileStates) UnitTask(provider unit.ProviderID) bool {
+	return p.e.loadedIntents().Tasks.UnitTask(provider)
+}
+
+func (p profileStates) ReopensDropped(provider unit.ProviderID) bool {
+	return p.e.loadedIntents().Tasks.ReopensDropped(provider)
+}
+
+func (p profileStates) AsksTitle(first string, more int) string {
+	title, err := p.e.loadedIntents().Tasks.RenderAsksTitle(first, more)
+	if err != nil {
+		p.e.warnf("%v; the task keeps its oldest ask's summary", err)
+		return first
+	}
+	return title
+}
+
 // Gate is the gate of gates.toml verb's gate names, with its kind and intents.
 func (p profileStates) Gate(verb string) (gate.Gate, bool) {
 	l := p.e.loadedIntents()

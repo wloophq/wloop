@@ -122,10 +122,8 @@ func TestANewItemOfAMovedKeyGoesToTheSurvivor(t *testing.T) {
 		t.Fatalf("a sibling of a moved key: %+v", cs)
 	}
 	sibling := reconciled(t, onUnit(askThread, followed), []items.Item{slackItem(askThread, "s:ask"), slackItem(askThread, "s:other")}, me, []task.Task{y}, bundled, now)
-	if !slices.ContainsFunc(sibling, func(c task.Change) bool {
-		return c.Op == task.OpCreate && c.Task.ID == task.DerivedID(askThread, "s:other")
-	}) {
-		t.Fatalf("a new ask of the thread is its own task, as before the merge: %+v", sibling)
+	if len(sibling) != 1 || sibling[0].Task.ID != y.ID || !slices.Contains(sibling[0].Task.Items, ref(askThread, "s:other")) {
+		t.Fatalf("a new ask of the thread goes to the task holding its others, the survivor: %+v", sibling)
 	}
 }
 

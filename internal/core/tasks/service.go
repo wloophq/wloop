@@ -17,6 +17,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/port"
 	"github.com/wloophq/wloop/internal/domain/gate"
 	"github.com/wloophq/wloop/internal/domain/items"
+	"github.com/wloophq/wloop/internal/domain/merge"
 	"github.com/wloophq/wloop/internal/domain/task"
 	"github.com/wloophq/wloop/internal/domain/unit"
 	"github.com/wloophq/wloop/internal/domain/wake"
@@ -878,6 +879,9 @@ func (p *pending) put(c task.Change) {
 			c.Op = task.OpCreate
 		}
 		c.Why = old.Why + "; " + c.Why
+		if c.Into == "" && !c.Task.Open() {
+			c.Into = old.Into
+		}
 	}
 	p.byID[c.Task.ID] = c
 }
@@ -980,8 +984,11 @@ func (s *Service) sync(ctx context.Context, units []unit.Unit) ([]task.Task, err
 	}
 	var ended []task.Task
 	if len(p.order) > 0 {
-		cs, err := s.unheld(ctx, p.changes(), wasOpen)
+		cs, folds, err := s.folding(ctx, p.changes())
 		if err != nil {
+			return nil, err
+		}
+		if cs, err = s.unheld(ctx, cs, wasOpen); err != nil {
 			return nil, err
 		}
 		if len(cs) > 0 {
@@ -994,6 +1001,9 @@ func (s *Service) sync(ctx context.Context, units []unit.Unit) ([]task.Task, err
 				ended = append(ended, c.Task)
 			}
 		}
+		if err := s.fold(ctx, folds, now); err != nil {
+			return ended, err
+		}
 	}
 	if s.d.Activity == nil {
 		return ended, nil
@@ -1003,6 +1013,75 @@ func (s *Service) sync(ctx context.Context, units []unit.Unit) ([]task.Task, err
 		errs = append(errs, s.d.Activity(ctx, id))
 	}
 	return ended, errors.Join(errs...)
+}
+
+// folding splits off cs the changes that end a task for the one that took its items (task.Change.Into), which
+// fold merges into that task, when the store merges and both tasks may be merged; the rest apply as they are.
+func (s *Service) folding(ctx context.Context, cs []task.Change) (apply, folds []task.Change, err error) {
+	if _, ok := s.d.Store.(Merger); !ok {
+		return cs, nil, nil
+	}
+	if name, _ := s.d.States.PropOf(task.RoleMerged); name == "" {
+		return cs, nil, nil
+	}
+	for _, c := range cs {
+		if c.Into == "" {
+			apply = append(apply, c)
+			continue
+		}
+		from, err := s.d.Store.Task(ctx, c.Task.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		into, err := s.d.Store.Task(ctx, c.Into)
+		if err != nil {
+			return nil, nil, err
+		}
+		if from.ID == c.Task.ID && from.Open() && into.Open() && merge.Mergeable(from) && merge.Mergeable(into) {
+			folds = append(folds, c)
+		} else {
+			apply = append(apply, c)
+		}
+	}
+	return apply, folds, nil
+}
+
+// fold merges the task of each of folds into the one that took its items, as a merge by a person does: its
+// gates, drafts and messages follow it, the proposals acting for it are superseded, and its merge record lets a
+// split give it back. Nothing ends, so no held draft of it is withdrawn.
+func (s *Service) fold(ctx context.Context, folds []task.Change, now time.Time) error {
+	m, _ := s.d.Store.(Merger)
+	sw, sweeps := s.d.Gates.(GateSweeper)
+	for _, c := range folds {
+		from, err := s.d.Store.Task(ctx, c.Task.ID)
+		if err != nil {
+			return err
+		}
+		into, err := s.d.Store.Task(ctx, c.Into)
+		if err != nil {
+			return err
+		}
+		y, r, err := merge.Fold(from, into, s.d.States, now)
+		if err != nil {
+			return err
+		}
+		if sweeps {
+			acting, err := sw.ActingFor(ctx, from.ID)
+			if err != nil {
+				return err
+			}
+			for _, g := range acting {
+				r.Superseded = append(r.Superseded, g.ID)
+			}
+		}
+		if err := m.Merge(ctx, r, y); err != nil {
+			return err
+		}
+		if sweeps {
+			s.sweep(ctx, sw, r.Superseded, s.mergedIDs(y)...)
+		}
+	}
+	return nil
 }
 
 // unheld are cs without the changes that would end a task a gate holds open: what the gate asks the person is
@@ -1126,14 +1205,14 @@ func (s *Service) holders(es []task.Task) []task.Task {
 	return es
 }
 
-// ReopenOwn is u's own task when u's items key on u (task.UnitTask), moved back into the ready category,
-// Changed, when it is done; ok is false when u's items key on no unit task or no task holds it. A dropped
-// task stays dropped.
+// ReopenOwn is u's own task when u's items key on u (task.Keyed, task.UnitTask), moved back into the ready category,
+// Changed, when it is done; ok is false when u's items key on no unit task or no task holds it. A task the user
+// dropped stays dropped, unless task.Comeback brings it back, Changed.
 func (s *Service) ReopenOwn(ctx context.Context, u unit.Unit) (task.ID, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	its, err := s.d.Items.Items(ctx, u)
-	if err != nil || !slices.ContainsFunc(its, func(it items.Item) bool { return it.TaskKey == u.String() }) {
+	if err != nil || !slices.ContainsFunc(task.Keyed(u, its, s.d.States), func(it items.Item) bool { return it.TaskKey == u.String() }) {
 		return "", false, err
 	}
 	ts, err := s.d.Store.TasksOf(ctx, u)
@@ -1141,10 +1220,25 @@ func (s *Service) ReopenOwn(ctx context.Context, u unit.Unit) (task.ID, bool, er
 		return "", false, err
 	}
 	e, ok := task.UnitTask(ts, u)
-	if !ok || e.Category != task.CategoryDone {
-		return e.ID, ok, nil
+	if !ok {
+		return "", false, nil
 	}
-	if err := e.MoveTo(task.CategoryReady, s.d.States); err != nil {
+	to := task.CategoryReady
+	if e.Category == task.CategoryDropped {
+		f, _, err := s.d.Facts.UnitFacts(ctx, u)
+		if err != nil {
+			return "", false, err
+		}
+		f.Unit = u
+		c, back, err := task.Comeback(f, task.Keyed(u, its, s.d.States), e, s.d.Me, s.d.States)
+		if err != nil || !back {
+			return e.ID, true, err
+		}
+		to = c
+	} else if e.Category != task.CategoryDone {
+		return e.ID, true, nil
+	}
+	if err := e.MoveTo(to, s.d.States); err != nil {
 		return "", false, err
 	}
 	e.Changed, e.Updated = true, s.now()

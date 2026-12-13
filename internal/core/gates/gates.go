@@ -86,7 +86,8 @@ type Tasks interface {
 }
 
 // OwnTasks is optional on Tasks: the unit's own task, such as a pull request's, which a gate on the unit goes
-// to whatever its state, reopened when it is done, so the unit keeps one task.
+// to whatever its state, reopened when it is done, and when the user dropped it where the profile brings a dropped
+// unit task back (unit_task.reopen_dropped), so the unit keeps one task.
 type OwnTasks interface {
 	ReopenOwn(ctx context.Context, u unit.Unit) (task.ID, bool, error)
 }

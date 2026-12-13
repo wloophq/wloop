@@ -519,3 +519,13 @@ func TestRefollowingAPRReopensItsTask(t *testing.T) {
 		t.Fatalf("a task the person dropped while following: %+v, want it dropped", es)
 	}
 }
+
+func TestADerivedTitleThatFailsToRenderWarnsAndKeepsTheSummary(t *testing.T) {
+	r := newProfileRig(t, "[derived]\ntitle = '{{slice .first 0 15}}'\n")
+	if got := (profileStates{r.te.Env}).AsksTitle("fix it", 1); got != "fix it" {
+		t.Fatalf("title %q", got)
+	}
+	if !strings.Contains(r.te.err.String(), "derived.title") {
+		t.Fatalf("warned %q", r.te.err.String())
+	}
+}

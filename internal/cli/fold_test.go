@@ -112,11 +112,14 @@ type foldRig struct {
 }
 
 // slackOpensTasks is a user tasks.toml whose opens rule gives a Slack item that waits on someone else a task, as
-// the bundled one does elsewhere, for the fixtures of tasks others owe in Slack.
+// the bundled one does elsewhere, each item its own task, for the fixtures of tasks others owe in Slack.
 const slackOpensTasks = `[opens]
 expr = '''
 item.held && item.waits && !item.unit_key ||
 (item.waits || item.unit_key) && (item.requested_by_me || item.assigned_to_me || item.unit_followed)'''
+
+[unit_task]
+providers = []
 `
 
 func newFoldRig(t *testing.T) *foldRig {

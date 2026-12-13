@@ -1,6 +1,7 @@
 package intent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/wloophq/wloop/internal/domain/duration"
@@ -16,6 +18,7 @@ import (
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
 	"github.com/wloophq/wloop/internal/domain/turn"
+	dunit "github.com/wloophq/wloop/internal/domain/unit"
 	"github.com/wloophq/wloop/internal/domain/workflow"
 	"github.com/wloophq/wloop/internal/intent/builtin"
 	"github.com/wloophq/wloop/internal/intent/expr"
@@ -71,6 +74,19 @@ type TasksDef struct {
 	// the profile has none.
 	OpensExpr string
 	OpensRule *expr.Program
+	// ReadyExpr is opens.ready as written; ReadyRule is it compiled over the facts of builtin.OpensSlot, nil when
+	// the profile has none.
+	ReadyExpr string
+	ReadyRule *expr.Program
+	// UnitTaskProviders are unit_task.providers: the providers whose units' items are asks of their unit's one
+	// task.
+	UnitTaskProviders []string
+	// ReopenDroppedProviders are unit_task.reopen_dropped: the providers whose unit's own task, once you dropped
+	// it, comes back on a new ask of you.
+	ReopenDroppedProviders []string
+	// AsksTitleText is derived.title as written; AsksTitleTmpl is it parsed, nil when the profile has none.
+	AsksTitleText string
+	AsksTitleTmpl *template.Template
 	// ChatIntent is the intent of the turn a chat message starts on a task with no live session.
 	ChatIntent string
 	// ChatAt is where the layer that set ChatIntent sets it.
@@ -350,6 +366,8 @@ type mTasks struct {
 	States           map[string]mState    `toml:"states"`
 	OwedBy           *mOwedBy             `toml:"owed_by"`
 	Opens            *mOpens              `toml:"opens"`
+	UnitTask         *mUnitTask           `toml:"unit_task"`
+	Derived          *mDerived            `toml:"derived"`
 	Chat             *mChat               `toml:"chat"`
 	Attribution      *mAttribution        `toml:"attribution"`
 	Detail           *mDetail             `toml:"detail"`
@@ -392,7 +410,17 @@ type mOwedBy struct {
 }
 
 type mOpens struct {
-	Expr *string `toml:"expr"`
+	Expr  *string `toml:"expr"`
+	Ready *string `toml:"ready"`
+}
+
+type mUnitTask struct {
+	Providers     []string `toml:"providers"`
+	ReopenDropped []string `toml:"reopen_dropped"`
+}
+
+type mDerived struct {
+	Title *string `toml:"title"`
 }
 
 type mChat struct {
@@ -431,6 +459,7 @@ type tasksLoad struct {
 	survivors map[string]ref
 	owed      *ref
 	opens     *ref
+	ready     *ref
 	// detail are the verbs detail.verbs names, checked once every layer's verbs are read.
 	detail []ref
 	// roles are the file that gave each role its property: a later layer's moves it, one file gives it once.
@@ -487,8 +516,23 @@ func (l *tasksLoad) merge(file string, src []byte) Problems {
 		l.owed = &ref{s, "owed_by.expr", l.def.OwedBy}
 	}
 	if m.Opens != nil {
-		text(s, "opens.expr", m.Opens.Expr, &l.def.OpensExpr)
-		l.opens = &ref{s, "opens.expr", l.def.OpensExpr}
+		if m.Opens.Expr != nil {
+			text(s, "opens.expr", m.Opens.Expr, &l.def.OpensExpr)
+			l.opens = &ref{s, "opens.expr", l.def.OpensExpr}
+		}
+		if m.Opens.Ready != nil {
+			text(s, "opens.ready", m.Opens.Ready, &l.def.ReadyExpr)
+			l.ready = &ref{s, "opens.ready", l.def.ReadyExpr}
+		}
+	}
+	if m.UnitTask != nil && m.UnitTask.Providers != nil {
+		l.def.UnitTaskProviders = slices.Clone(m.UnitTask.Providers)
+	}
+	if m.UnitTask != nil && m.UnitTask.ReopenDropped != nil {
+		l.def.ReopenDroppedProviders = slices.Clone(m.UnitTask.ReopenDropped)
+	}
+	if m.Derived != nil && m.Derived.Title != nil {
+		l.mergeAsksTitle(s, *m.Derived.Title)
 	}
 	if m.Chat != nil {
 		text(s, "chat.intent", m.Chat.Intent, &l.def.ChatIntent)
@@ -526,6 +570,23 @@ func (l *tasksLoad) merge(file string, src []byte) Problems {
 	}
 	s.addGrammar(grammar(builtin.SurfaceTasks, src))
 	return s.problems
+}
+
+// mergeAsksTitle parses src as derived.title and renders it once over a sample, so a title that cannot render
+// fails at load.
+func (l *tasksLoad) mergeAsksTitle(s *sheet, src string) {
+	const path = "derived.title"
+	if strings.TrimSpace(src) == "" {
+		s.add(path, "is required")
+		return
+	}
+	tmpl, err := ActionText(s.textFuncs(), path, src, map[string]any{"first": "answer the question", "more": 2})
+	if err != nil {
+		_, msg := templateMsg(path, err)
+		s.add(path, "%s", msg)
+		return
+	}
+	l.def.AsksTitleText, l.def.AsksTitleTmpl = src, tmpl
 }
 
 func (l *tasksLoad) mergeProps(s *sheet, props map[string]mProp) {
@@ -768,15 +829,21 @@ func (l *tasksLoad) check(gates *GatesDef) Problems {
 		}
 		l.def.Owed = prog
 	}
-	if r := l.opens; r != nil && strings.TrimSpace(r.name) != "" {
-		prog, err := expr.Compile(r.name, builtin.Env(builtin.OpensSlot, nil))
+	for _, c := range []struct {
+		r    *ref
+		into **expr.Program
+	}{{l.opens, &l.def.OpensRule}, {l.ready, &l.def.ReadyRule}} {
+		if c.r == nil || strings.TrimSpace(c.r.name) == "" {
+			continue
+		}
+		prog, err := expr.Compile(c.r.name, builtin.Env(builtin.OpensSlot, nil))
 		if err != nil {
 			msg, snippet := exprMsg(err)
-			p := r.s.problem(r.path, "%s", msg)
+			p := c.r.s.problem(c.r.path, "%s", msg)
 			p.Snippet = snippet
 			out = append(out, p)
 		}
-		l.def.OpensRule = prog
+		*c.into = prog
 	}
 	survivors := SurvivorEnv(l.def)
 	for _, path := range slices.Sorted(maps.Keys(l.survivors)) {
@@ -848,6 +915,52 @@ func (d TasksDef) Opens(f task.ItemFacts) (bool, error) {
 		return false, fmt.Errorf("tasks.toml opens.expr: %w", err)
 	}
 	return ok, nil
+}
+
+// Ready says whether an open item that waits on you needs no clarifying, so its task starts in the ready
+// category, as opens.ready says over its facts; false when the profile has none.
+func (d TasksDef) Ready(f task.ItemFacts) (bool, error) {
+	if d.ReadyRule == nil {
+		return false, nil
+	}
+	ok, err := d.ReadyRule.Holds(builtin.OpensFacts(f))
+	if err != nil {
+		return false, fmt.Errorf("tasks.toml opens.ready: %w", err)
+	}
+	return ok, nil
+}
+
+// UnitTask says whether the items of p's units are asks of their unit's one task: unit_task.providers names p.
+func (d TasksDef) UnitTask(p dunit.ProviderID) bool {
+	return slices.Contains(d.UnitTaskProviders, string(p))
+}
+
+// ReopensDropped says whether a unit of p's own task you dropped comes back on a new ask of you:
+// unit_task.reopen_dropped names p.
+func (d TasksDef) ReopensDropped(p dunit.ProviderID) bool {
+	return slices.Contains(d.ReopenDroppedProviders, string(p))
+}
+
+// AsksTitle is RenderAsksTitle, first when it fails.
+func (d TasksDef) AsksTitle(first string, more int) string {
+	title, err := d.RenderAsksTitle(first, more)
+	if err != nil {
+		return first
+	}
+	return title
+}
+
+// RenderAsksTitle is derived.title over first, the summary of a task's oldest ask, and more, how many other asks
+// it holds; first when the profile has none or it renders empty.
+func (d TasksDef) RenderAsksTitle(first string, more int) (string, error) {
+	if d.AsksTitleTmpl == nil {
+		return first, nil
+	}
+	var b strings.Builder
+	if err := d.AsksTitleTmpl.Execute(&b, map[string]any{"first": first, "more": more}); err != nil {
+		return "", fmt.Errorf("tasks.toml derived.title: %w", err)
+	}
+	return cmp.Or(strings.TrimSpace(b.String()), first), nil
 }
 
 // ShapingVerbs are d's verbs that shape a task by hand, which task.clarified reads: those whose move has a

@@ -29,7 +29,7 @@ var (
 	askThread  = unit.Unit{Provider: "slack", Key: "T1/C1/1.1"}
 	otherPR    = unit.Unit{Provider: unit.GitHub, Key: "acme/web#3"}
 	prTaskID   = task.DerivedID(prUnit, prUnit.String())
-	askTaskID  = task.DerivedID(askThread, "s:ask")
+	askTaskID  = task.DerivedID(askThread, askThread.String())
 	webTaskID  = task.DerivedID(otherPR, otherPR.String())
 	byPerson   = coretasks.Request{Verb: task.VerbMerge, Actor: task.ActorPerson, Source: "cockpit"}
 	splitByOne = coretasks.Request{Verb: task.VerbSplit, Actor: task.ActorPerson, Source: "cockpit"}
@@ -44,6 +44,8 @@ var mergeGateDefs = map[string]gates.Def{
 	"done": {Name: "done", Kind: gate.KindProposal, Label: "Close it?",
 		Intents: []gates.Intent{{Name: "approve", Status: gate.Approved}, {Name: "reject", Status: gate.Rejected}}},
 	"plan": {Name: "plan", Kind: gate.KindPlan, Label: "Run it?",
+		Intents: []gates.Intent{{Name: "approve", Status: gate.Approved}, {Name: "reject", Status: gate.Rejected}}},
+	"draft": {Name: "draft", Kind: gate.KindDraft, Label: "Send it?",
 		Intents: []gates.Intent{{Name: "approve", Status: gate.Approved}, {Name: "reject", Status: gate.Rejected}}},
 }
 
@@ -110,6 +112,8 @@ type mrig struct {
 	reading func(u unit.Unit)
 	// failSupersede fails the gates' supersede, and failItems the items' reads.
 	failSupersede, failItems atomic.Bool
+	// ended are the tasks the service handed its Ending.
+	ended endedTasks
 }
 
 // hookedItems are the rig's items, read with its reading hook.
@@ -138,7 +142,7 @@ func newMergeRig(t *testing.T) *mrig {
 	r.gr = gs
 	r.gates = gates.New(gates.Deps{Store: gs, Reader: gs, Profile: gateDefs{}, Clock: r.clock})
 	r.svc = coretasks.New(coretasks.Deps{Store: r.store, Items: hookedItems{r}, Facts: r.facts, Me: me, Clock: r.clock, States: taskstest.BundledStates,
-		Authority: taskstest.BundledStates.Authority, Gates: serviceGates{r.gates, gs, &r.failSupersede},
+		Authority: taskstest.BundledStates.Authority, Gates: serviceGates{r.gates, gs, &r.failSupersede}, Ending: &r.ended,
 		Survives: func(_ context.Context, verb string, e task.Task) (bool, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
@@ -431,16 +435,17 @@ func TestSyncOfEveryMovedUnitKeepsItsItemsOnTheSurvivor(t *testing.T) {
 	r.items.byUnit[prUnit] = []items.Item{prItem("gh:review"), prItem("gh:new")}
 	r.items.byUnit[askThread] = append(r.items.byUnit[askThread], owed(askThread, "s:followup"))
 	r.sync(t, prUnit, askThread)
-	if !slices.Equal(r.stored(t), sortedIDs(y.ID, task.DerivedID(askThread, "s:followup"))) {
+	if !slices.Equal(r.stored(t), []task.ID{y.ID}) {
 		t.Fatalf("stored %v", r.stored(t))
 	}
-	if got := r.task(t, y.ID); !slices.Contains(got.Items, task.ItemRef{Unit: prUnit, Item: "gh:new"}) {
-		t.Fatalf("a new item of the pull request: %+v", got.Items)
+	got := r.task(t, y.ID)
+	if !slices.Contains(got.Items, task.ItemRef{Unit: prUnit, Item: "gh:new"}) || !slices.Contains(got.Items, task.ItemRef{Unit: askThread, Item: "s:followup"}) {
+		t.Fatalf("a new item of the pull request and a new ask of the thread: %+v", got.Items)
 	}
 	r.items.byUnit[prUnit] = []items.Item{prItem("gh:review", settled), prItem("gh:new", settled)}
 	r.sync(t, prUnit)
-	got := r.task(t, y.ID)
-	if !got.Open() || !slices.Equal(got.Items, []task.ItemRef{{Unit: askThread, Item: "s:ask"}}) || len(got.Resolved) != 2 {
+	got = r.task(t, y.ID)
+	if !got.Open() || !slices.Equal(got.Items, []task.ItemRef{{Unit: askThread, Item: "s:ask"}, {Unit: askThread, Item: "s:followup"}}) || len(got.Resolved) != 2 {
 		t.Fatalf("the pull request settled, the thread still asks: %+v", got)
 	}
 	r.clock.t = t0.Add(10 * time.Hour)
@@ -449,7 +454,7 @@ func TestSyncOfEveryMovedUnitKeepsItsItemsOnTheSurvivor(t *testing.T) {
 	if got := r.task(t, y.ID); !slices.Contains(got.Items, task.ItemRef{Unit: prUnit, Item: "gh:review"}) || !got.Changed {
 		t.Fatalf("a reopened item: %+v", got)
 	}
-	if n := len(r.stored(t)); n != 2 {
+	if n := len(r.stored(t)); n != 1 {
 		t.Fatalf("stored %v", r.stored(t))
 	}
 }
@@ -535,20 +540,19 @@ func TestSplitGivesTheMergedTaskBackAndSyncsItsUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	back := r.task(t, ask.ID)
-	if back.ID != ask.ID || !slices.Equal(back.Units, ask.Units) || back.State != ask.State || back.Title != ask.Title {
+	if back.ID != ask.ID || !slices.Equal(back.Units, ask.Units) || back.State != ask.State || back.Title != "do s:ask (+2 more)" {
 		t.Fatalf("given back %+v, was %+v", back, ask)
 	}
-	if !slices.Contains(back.Items, task.ItemRef{Unit: askThread, Item: "s:ask"}) {
-		t.Fatalf("its own item: %+v", back.Items)
+	want := []task.ItemRef{{Unit: askThread, Item: "s:ask"}, {Unit: askThread, Item: "s:ask2"}, {Unit: askThread, Item: "s:ask3"}}
+	if !slices.Equal(back.Items, want) {
+		t.Fatalf("the thread's asks, the one it held and those that came after the merge: %+v", back.Items)
 	}
 	rest := r.task(t, pr.ID)
 	if !slices.Equal(rest.Units, pr.Units) || !slices.Equal(rest.Items, pr.Items) || rest.Prop("merged").List != nil {
 		t.Fatalf("survivor %+v, was %+v", rest, pr)
 	}
-	for _, id := range []task.ID{task.DerivedID(askThread, "s:ask2"), task.DerivedID(askThread, "s:ask3")} {
-		if !slices.Contains(r.stored(t), id) {
-			t.Fatalf("the split's sync of the thread: stored %v, want %s", r.stored(t), id)
-		}
+	if !slices.Equal(r.stored(t), sortedIDs(pr.ID, ask.ID)) {
+		t.Fatalf("the split's sync of the thread: stored %v", r.stored(t))
 	}
 	if err := r.split(t, pr.ID, ask.ID); !errors.Is(err, coretasks.ErrVerb) {
 		t.Fatalf("a second split: %v", err)
