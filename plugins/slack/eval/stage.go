@@ -48,8 +48,14 @@ type Call struct {
 
 func keyPath(path string) string { return strings.TrimSuffix(path, ".json") + ".key.json" }
 
-func promptSHA(prompt, schema string) string {
-	h := sha256.Sum256([]byte(prompt + "\x00" + schema))
+// promptSHA hashes a call's system part only when it has one, so a call
+// without one keeps the key it had before system parts.
+func promptSHA(system, prompt, schema string) string {
+	in := prompt + "\x00" + schema
+	if system != "" {
+		in = system + "\x00" + in
+	}
+	h := sha256.Sum256([]byte(in))
 	return hex.EncodeToString(h[:])
 }
 
@@ -115,11 +121,12 @@ type stage struct {
 	path     string
 	language string
 	now      string
-	override func(string) string
+	// override, when set, gives the call's system part and prompt in place of the asked ones.
+	override func() (system, prompt string)
 }
 
 func (s stage) key(q host.Ask) Key {
-	return Key{Tier: string(q.Tier), Language: s.language, Now: s.now, PromptSHA: promptSHA(q.Prompt, q.Schema)}
+	return Key{Tier: string(q.Tier), Language: s.language, Now: s.now, PromptSHA: promptSHA(q.System, q.Prompt, q.Schema)}
 }
 
 // cached is the stage file when its key matches k, nil when there is none.
@@ -142,7 +149,7 @@ func (s stage) cached(k Key) ([]byte, error) {
 // writes the file with its key.
 func (s stage) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
 	if s.override != nil {
-		q.Prompt = s.override(q.Prompt)
+		q.System, q.Prompt = s.override()
 	}
 	k := s.key(q)
 	raw, err := s.cached(k)

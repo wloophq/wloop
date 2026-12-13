@@ -146,7 +146,7 @@ func (e *Env) pluginAsk(id string) func(ctx context.Context, req src.AskRequest)
 				return src.AskResult{}, err
 			}
 		}
-		ans, err := a.Ask(ctx, turns.Ask{Tier: tier, Prompt: req.Prompt, Schema: string(req.Schema), MaxCostUSD: req.MaxCostUSD})
+		ans, err := a.Ask(ctx, turns.Ask{Tier: tier, System: req.System, Prompt: req.Prompt, Schema: string(req.Schema), MaxCostUSD: req.MaxCostUSD})
 		switch {
 		case errors.Is(err, turns.ErrUnfit):
 			return src.AskResult{}, fmt.Errorf("%w: %v", src.ErrUnfit, err)

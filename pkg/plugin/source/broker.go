@@ -185,7 +185,7 @@ func (s *hostServer) WakeJob(ctx context.Context, r *pb.WakeJobRequest) (*pb.Wak
 
 func (s *hostServer) Ask(ctx context.Context, r *pb.AskRequest) (*pb.AskResponse, error) {
 	return hostCall(ctx, s.h.Services, "services", func(h Services) (*pb.AskResponse, error) {
-		res, err := h.Ask(ctx, AskRequest{Prompt: r.GetPrompt(), Schema: raw(r.GetSchemaJson()), Tier: r.GetTier(), MaxCostUSD: r.GetMaxCostUsd(), MeterScope: r.GetMeterScope()})
+		res, err := h.Ask(ctx, AskRequest{System: r.GetSystem(), Prompt: r.GetPrompt(), Schema: raw(r.GetSchemaJson()), Tier: r.GetTier(), MaxCostUSD: r.GetMaxCostUsd(), MeterScope: r.GetMeterScope()})
 		return &pb.AskResponse{Text: res.Text, Model: res.Model, CostUsd: res.CostUSD, Duration: durationpb.New(res.Duration), Tokens: res.Tokens,
 			CacheReadTokens: res.CacheReadTokens, CacheWriteTokens: res.CacheWriteTokens}, err
 	})
@@ -387,7 +387,7 @@ func (h *hostClient) WakeJob(ctx context.Context, job string, at time.Time) erro
 
 func (h *hostClient) Ask(ctx context.Context, req AskRequest) (AskResult, error) {
 	r, err := viaHost(h, func(c pb.HostServiceClient) (*pb.AskResponse, error) {
-		return c.Ask(ctx, &pb.AskRequest{Prompt: req.Prompt, SchemaJson: req.Schema, Tier: req.Tier, MaxCostUsd: req.MaxCostUSD, MeterScope: req.MeterScope})
+		return c.Ask(ctx, &pb.AskRequest{System: req.System, Prompt: req.Prompt, SchemaJson: req.Schema, Tier: req.Tier, MaxCostUsd: req.MaxCostUSD, MeterScope: req.MeterScope})
 	})
 	if err != nil {
 		return AskResult{}, err

@@ -10,7 +10,7 @@ description: Measure how well the Slack extraction turns your conversations into
 Each fixture is one conversation as {{name}} stores it. A run puts each through four model calls:
 
 1. the **oracle** reads the conversation and writes your briefing: what you must do, decide or chase;
-2. the **extractor**, the shipped extraction prompt (or another given with `--prompt`), produces the items;
+2. the **extractor**, the shipped extraction prompt (or another given with `--prompt`), produces the items; it sends the prompt as the extraction job does, the part above `{{END_OF_SYSTEM}}` as the system prompt and the rest as the message, so the run pays for the prompt cache as the job does;
 3. a **blind reader** writes the same briefing from the items alone;
 4. a **judge** compares the two briefings and gives a severity (`none`, `minor`, `major`, `critical`) and the causes of each gap (`missing_item`, `spurious_item`, `wrong_assignee`, `wrong_waiting_on`, `wrong_state`, `wrong_resolution`, `missing_link`, `vague_summary`, `missing_context`, `wrong_verdict`, `other`).
 
@@ -34,7 +34,7 @@ Each command runs in the Slack plugin through the running daemon, which reads th
 - `run` runs the stages on a split and writes `<out>/<label>/manifest.json` and `score.json`. It stops starting calls before passing `--max-usd`; each extractor call is capped at $0.50 and each judge-stage call at $1.00.
 - `tasks` runs only the extractor, on the fixtures that carry an expectation, and scores whether the conversation gets a task: it predicts one when an open item waits on you, the only Slack item the bundled `opens.expr` opens a task for. It prints the precision, the recall, the mean count of items waiting on you per predicted task, the false positives and negatives by class, and what the extraction calls cost: in total, the mean, the p50, p90 and p99 and the maximum per call, and the tokens read from and written to the prompt cache. It writes them with each fixture's prediction, items and call cost to `<out>/<label>/tasks.json`. A cached answer reports what its call cost when it ran, so a rerun measures the same calls without paying for them again. It has no judge and takes no `--bar` or `--judge-tier`. It shares the ledger cache of `run` under the same label.
 - `score` prints the score of a finished run again and checks the bar.
-- `optimize` reads the dev judgments of a run and writes one candidate prompt to `--new`, with a changelog. The call is capped at $5.
+- `optimize` reads the dev judgments of a run and writes one candidate prompt to `--new`, with a changelog. The call is capped at $5. A candidate that drops or repeats a placeholder or the `{{END_OF_SYSTEM}}` line, or runs over the word cap, is discarded.
 
 ## Splits and the bar
 

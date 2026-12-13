@@ -82,6 +82,9 @@ func (a Asker) Ask(ctx context.Context, q turns.Ask) (turns.Answer, error) {
 	if headless(q) {
 		args = headlessArgs(args, q, help)
 	}
+	if q.System != "" {
+		args = append(args, "--append-system-prompt", q.System)
+	}
 	if model != "" {
 		args = append(args, "--model", model)
 	}

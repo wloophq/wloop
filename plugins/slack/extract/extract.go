@@ -104,7 +104,7 @@ type ParseTarget func(target string) (unit.Unit, bool)
 // a new item, an item whose evidence or a link citing a message outside the window, the context's
 // included, is dropped, and a brief whose extra fields do not fit is kept without them.
 func Extract(ctx context.Context, a host.Asker, ask host.Ask, in Input) (Result, host.Answer, error) {
-	prompt, err := Prompt(in)
+	system, prompt, err := Prompt(in)
 	if err != nil {
 		return Result{}, host.Answer{}, err
 	}
@@ -112,7 +112,7 @@ func Extract(ctx context.Context, a host.Asker, ask host.Ask, in Input) (Result,
 	if err != nil {
 		return Result{}, host.Answer{}, err
 	}
-	ask.Prompt, ask.Schema = prompt, schemaJSON
+	ask.System, ask.Prompt, ask.Schema = system, prompt, schemaJSON
 	ans, err := a.Ask(ctx, ask)
 	if err != nil {
 		return Result{}, ans, err

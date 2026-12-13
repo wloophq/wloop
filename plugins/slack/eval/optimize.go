@@ -21,8 +21,9 @@ var optimizeTemplate string
 // OptimizeCallUSD caps the optimizer's call.
 const OptimizeCallUSD = 5.0
 
-// Placeholders are the extractor template's, each exactly once.
-var Placeholders = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{NOW}}", "{{LANGUAGE}}", "{{LEDGER}}", "{{CITED}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
+// Placeholders are the extractor template's, and the split of its system part, each exactly once.
+var Placeholders = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{NOW}}", "{{LANGUAGE}}", "{{LEDGER}}", "{{CITED}}", "{{VOCABULARY}}",
+	"{{CONTEXTS}}", "{{CONVERSATION}}", extract.SystemEnd}
 
 const optimizeSchema = `{"type": "object", "additionalProperties": false, "required": ["prompt", "changelog"],
  "properties": {"prompt": {"type": "string"}, "changelog": {"type": "array", "items": {"type": "string"}}}}`

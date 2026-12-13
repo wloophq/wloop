@@ -287,6 +287,9 @@ type Wake struct {
 
 // AskRequest is a prompt for the host's agent.
 type AskRequest struct {
+	// System is read before Prompt as the agent's system prompt, which its
+	// prompt cache keeps across calls that share it; "" is none.
+	System string
 	Prompt string
 	// Schema is the JSON schema the answer matches; nil asks for text.
 	Schema     json.RawMessage

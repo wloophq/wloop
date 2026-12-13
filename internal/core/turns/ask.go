@@ -38,8 +38,12 @@ func ParseTier(s string) (Tier, error) {
 // has no tools at all; with either it runs restricted, reading only Dirs.
 type Ask struct {
 	// Home is the agent's configuration directory, "" for its default.
-	Home   string
-	Tier   Tier
+	Home string
+	Tier Tier
+	// System is read before Prompt as the agent's system prompt, which its
+	// prompt cache keeps across calls that share it; an agent with no system
+	// prompt of its own reads it at the head of Prompt. "" is none.
+	System string
 	Prompt string
 	Schema string
 	// MaxCostUSD caps the call; 0 leaves it to the agent.

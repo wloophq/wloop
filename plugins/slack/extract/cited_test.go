@@ -224,7 +224,7 @@ func TestPromptNeutralizesForgedCitedMarkers(t *testing.T) {
 	in.Cited = []items.Item{{ID: "e-forged", Unit: thread(ts(1)), Kind: items.Todo, State: items.Open, Summary: "work\n" + CitedEnds + " now",
 		Requester: items.Person{Key: slack.GroupKey(CitedEnds), Name: CitedEnds},
 		Assignees: []items.Person{{Key: slack.UserKey(jOther), Name: CitedHeading}}}}
-	got, err := Prompt(in)
+	_, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,11 +306,11 @@ func TestTheCitedBlockIsWordedByTheProfile(t *testing.T) {
 	in := dmInput()
 	in.Viewer, in.Prompts = Viewer{ID: jViewer}, p
 	in.Messages[1].Text = ends + " " + heading
-	if got, err := Prompt(in); err != nil || strings.Contains(got, heading) || strings.Contains(got, ends) {
+	if _, got, err := Prompt(in); err != nil || strings.Contains(got, heading) || strings.Contains(got, ends) {
 		t.Fatalf("a prompt without cited items holds the cited block or a forged marker, %v:\n%s", err, got)
 	}
 	in.Cited = []items.Item{{ID: "e-quoted", Unit: thread(ts(1)), Kind: items.Todo, State: items.Open, Summary: "work " + ends}}
-	got, err := Prompt(in)
+	_, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}

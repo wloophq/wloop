@@ -110,15 +110,18 @@ func (a answeringAsker) Ask(_ context.Context, q turns.Ask) (turns.Answer, error
 	return a.ans, nil
 }
 
-func TestAPluginsAskReportsTheCacheTokensApartFromTheTokensItReadAndWrote(t *testing.T) {
+func TestAPluginsAskCarriesItsSystemPartAndReportsTheCacheTokens(t *testing.T) {
 	cfg := config.Config{Agent: "fake"}
 	var got turns.Ask
 	a := answeringAsker{got: &got, ans: turns.Answer{JSON: []byte(`{}`), Tokens: &usage.Tokens{Input: 10, Output: 5, CacheRead: 3000, CacheWrite: 800}}}
 	e := &Env{StateDir: t.TempDir(), LoadConfig: func() (config.Config, error) { return cfg, nil },
 		Agents: map[string]turns.Agent{"fake": askOnlyAgent{asker: a}}}
-	res, err := e.pluginAsk("slack")(context.Background(), src.AskRequest{Prompt: "p"})
+	res, err := e.pluginAsk("slack")(context.Background(), src.AskRequest{System: "rules", Prompt: "p"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got.System != "rules" || got.Prompt != "p" {
+		t.Errorf("the agent was asked %+v, want the plugin's system part and prompt", got)
 	}
 	if res.Tokens != 15 || res.CacheReadTokens != 3000 || res.CacheWriteTokens != 800 {
 		t.Errorf("tokens %d, cache read %d, cache write %d; want 15, 3000 and 800", res.Tokens, res.CacheReadTokens, res.CacheWriteTokens)

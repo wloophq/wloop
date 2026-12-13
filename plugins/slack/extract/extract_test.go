@@ -99,30 +99,82 @@ func extractScripted(t *testing.T, in Input, name string) Result {
 	return r
 }
 
-var placeholders = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{NOW}}", "{{LANGUAGE}}", "{{LEDGER}}", "{{CITED}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
+// The system part holds what every call of one viewer shares, so the agent's prompt cache keeps it; the
+// message holds what each call fills in.
+var (
+	systemPlaceholders  = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{LANGUAGE}}"}
+	messagePlaceholders = []string{"{{NOW}}", "{{LEDGER}}", "{{CITED}}", "{{VOCABULARY}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
+)
 
 func TestPromptPlaceholders(t *testing.T) {
-	for _, p := range placeholders {
-		if n := strings.Count(promptTemplate, p); n != 1 {
-			t.Errorf("%s appears %d times in the template", p, n)
+	if n := strings.Count(promptTemplate, SystemEnd); n != 1 {
+		t.Fatalf("%s appears %d times in the template", SystemEnd, n)
+	}
+	system, message := SplitTemplate(promptTemplate)
+	for _, p := range systemPlaceholders {
+		if strings.Count(system, p) != 1 || strings.Contains(message, p) {
+			t.Errorf("%s: want it once, in the system part", p)
+		}
+	}
+	for _, p := range messagePlaceholders {
+		if strings.Count(message, p) != 1 || strings.Contains(system, p) {
+			t.Errorf("%s: want it once, in the message", p)
 		}
 	}
 	if n := len(strings.Fields(promptTemplate)); n > MaxPromptWords {
 		t.Errorf("the template has %d words, over %d", n, MaxPromptWords)
 	}
 	in := loadInput(t)
-	in.Messages[0].Text += " {{NOW}}"
-	got, err := Prompt(in)
+	in.Messages[0].Text += " {{NOW}} " + SystemEnd
+	gotSystem, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(got, "{{") != 1 {
-		t.Errorf("a placeholder is left in the prompt:\n%s", got)
+	if strings.Count(got, "{{") != 2 || strings.Contains(gotSystem, "{{") {
+		t.Errorf("a placeholder is left in the prompt:\n%s\n%s", gotSystem, got)
 	}
-	for _, want := range []string{"Ann (user id U0000000001", "2023-11-15 09:00 BRT", "every text field in English", "- widget", "- docs"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the prompt lacks %q", want)
+	for _, want := range []string{"Ann (user id U0000000001", "every text field in English"} {
+		if !strings.Contains(gotSystem, want) {
+			t.Errorf("the system part lacks %q", want)
 		}
+	}
+	for _, want := range []string{"2023-11-15 09:00 BRT", "- widget", "- docs", "ts=1700000000.000100"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the message lacks %q", want)
+		}
+	}
+}
+
+func TestTheSystemPartIsTheSameForEveryCallOfAViewer(t *testing.T) {
+	first := loadInput(t)
+	second := loadInput(t)
+	second.Now = second.Now.Add(26 * time.Hour)
+	second.Messages = second.Messages[:1]
+	second.Ledger, second.Brief, second.Contexts, second.Vocabulary = nil, "", nil, "domain:billing"
+	a, am, err := Prompt(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, bm, err := Prompt(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == "" || a != b {
+		t.Errorf("the system part differs between two calls of one viewer:\n%s\n---\n%s", a, b)
+	}
+	if am == bm {
+		t.Error("two different calls got the same message")
+	}
+}
+
+func TestATemplateWithoutTheSplitIsAllMessage(t *testing.T) {
+	system, message := SplitTemplate("rules\n{{CONVERSATION}}")
+	if system != "" || message != "rules\n{{CONVERSATION}}" {
+		t.Errorf("system %q, message %q", system, message)
+	}
+	system, message = SplitTemplate("rules\n\n" + SystemEnd + "\n\n{{CONVERSATION}}\n")
+	if system != "rules" || message != "{{CONVERSATION}}" {
+		t.Errorf("system %q, message %q", system, message)
 	}
 }
 
@@ -133,7 +185,7 @@ func TestTheLedgerRendersPeopleAsTheConversationDoes(t *testing.T) {
 		Assignees: []items.Person{{Key: "group:S0000000001", Name: "@team-a"}, {Key: "group:S0000000002", Name: slack.UnknownGroup}},
 		WaitingOn: []items.Person{{Key: "group:Plataforma Billing", Name: "Plataforma Billing"}, {Key: "slack:U0000000002", Name: "U0000000002"}},
 		Options:   []items.Option{{Label: "on", ArguedBy: []items.Person{{Key: "slack:U0000000001", Name: "Ann"}}}}}}
-	got, err := Prompt(in)
+	_, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +233,7 @@ func TestPromptHoldsNoRealData(t *testing.T) {
 
 func TestLedgerRendersRealIDs(t *testing.T) {
 	in := loadInput(t)
-	got, err := Prompt(in)
+	_, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,6 +351,9 @@ func TestSchemaRoundTrip(t *testing.T) {
 	}
 	if ans.Model != "scripted" || len(a.asks) != 1 || a.asks[0].Schema != Schema() || a.asks[0].MaxCostUSD != 0.1 || !strings.Contains(a.asks[0].Prompt, "ts=1700000000.000100") {
 		t.Errorf("the ask was %+v", a.asks)
+	}
+	if system, _, _ := Prompt(in); a.asks[0].System != system || !strings.Contains(system, "Answer only with the JSON") || strings.Contains(a.asks[0].Prompt, "Answer only with the JSON") {
+		t.Errorf("the ask's system part is %q, want the template's rules apart from the message", a.asks[0].System)
 	}
 	if r.Verdict != "waits_on_viewer" || !r.StartedByViewer || len(r.Items) != 3 || len(r.Links) != 1 {
 		t.Fatalf("result = %+v", r)

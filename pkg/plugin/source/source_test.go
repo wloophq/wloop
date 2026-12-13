@@ -215,7 +215,7 @@ func (s tooler) CallTool(ctx context.Context, call source.ToolCall) (source.Tool
 	if err != nil {
 		return source.ToolResult{}, err
 	}
-	ans, err := h.Ask(ctx, source.AskRequest{Prompt: "Is it done?", Tier: "small", MaxCostUSD: 0.5, MeterScope: source.CallOf(ctx).MeterScope + "/ask"})
+	ans, err := h.Ask(ctx, source.AskRequest{System: "Answer yes or no.", Prompt: "Is it done?", Tier: "small", MaxCostUSD: 0.5, MeterScope: source.CallOf(ctx).MeterScope + "/ask"})
 	if err != nil {
 		return source.ToolResult{}, err
 	}
@@ -328,7 +328,7 @@ func TestBrokerCallbackReachesTheHost(t *testing.T) {
 	if !slices.Equal(rec.sessions, []string{"s-1"}) {
 		t.Errorf("sessions read %v", rec.sessions)
 	}
-	if !reflect.DeepEqual(rec.asks, []source.AskRequest{{Prompt: "Is it done?", Tier: "small", MaxCostUSD: 0.5, MeterScope: "mcp/pull_read/ask"}}) {
+	if !reflect.DeepEqual(rec.asks, []source.AskRequest{{System: "Answer yes or no.", Prompt: "Is it done?", Tier: "small", MaxCostUSD: 0.5, MeterScope: "mcp/pull_read/ask"}}) {
 		t.Errorf("asks %+v", rec.asks)
 	}
 	if len(rec.ops) != 1 || *rec.ops[0].Fields.Summary != "Answer Ana" || rec.ops[0].Fields.Ask == nil || *rec.ops[0].Fields.Ask != "answer me" ||

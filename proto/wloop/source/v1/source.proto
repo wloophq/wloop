@@ -1215,6 +1215,9 @@ message WakeJobRequest {
 message WakeJobResponse {}
 
 message AskRequest {
+  // system is read before prompt as the agent's system prompt, which its
+  // prompt cache keeps across calls that share it; empty is none.
+  string system = 6;
   string prompt = 1;
   // schema is the JSON schema the answer must match; empty asks for text.
   bytes schema_json = 2;

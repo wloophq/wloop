@@ -159,13 +159,13 @@ func TestRunWritesEveryStage(t *testing.T) {
 	for _, f := range set.Fixtures {
 		in := inputOf(t, o, f)
 		conv := extract.Render(Plain(in))
-		want, _ := extract.Prompt(in)
+		wantSystem, want, _ := extract.Prompt(in)
 		found := map[string]bool{}
 		for _, q := range stages["oracle"] {
 			found["oracle"] = found["oracle"] || strings.Contains(q.Prompt, conv)
 		}
 		for _, q := range stages["ledger"] {
-			found["ledger"] = found["ledger"] || q.Prompt == want
+			found["ledger"] = found["ledger"] || q.Prompt == want && q.System == wantSystem
 		}
 		for _, q := range stages["blind"] {
 			if !strings.Contains(q.Prompt, "summary of "+f.ID+"\n") {
@@ -263,6 +263,7 @@ func TestCacheKeyMismatchRefuses(t *testing.T) {
 		{"now", func(o *Options) { o.Now = "2026-12-01T08:00:00Z" }},
 		{"tier", func(o *Options) { o.JudgeTier = host.TierBalanced }},
 		{"prompt", func(o *Options) { o.Template = "{{VIEWER_ID}} {{CONVERSATION}}" }},
+		{"system part", func(o *Options) { o.Template = "Be brief.\n" + shippedTemplate(t) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &scripted{set: set}
@@ -389,22 +390,28 @@ func TestSplitRule(t *testing.T) {
 	}
 }
 
-func TestExtractorPromptMatchesShipped(t *testing.T) {
+func shippedTemplate(t *testing.T) string {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(profileDir, extract.PromptFile))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return string(raw)
+}
+
+func TestExtractorPromptMatchesShipped(t *testing.T) {
+	tmpl := shippedTemplate(t)
 	set := loadSet(t, fixturesDir)
 	o := Options{Set: set}
 	for _, f := range set.Fixtures {
 		in := inputOf(t, o, f)
-		want, _ := extract.Prompt(in)
-		got, _ := ExtractorPrompt(string(raw), in)
-		if got != want {
+		wantSystem, want, _ := extract.Prompt(in)
+		gotSystem, got, _ := ExtractorPrompt(tmpl, in)
+		if got != want || gotSystem != wantSystem || gotSystem == "" {
 			t.Errorf("%s: the template fill differs from extract.Prompt", f.ID)
 		}
 	}
-	bare, _ := ExtractorPrompt("{{VIEWER_ID}} {{NOW}}\n{{CONVERSATION}}", inputOf(t, o, set.Fixtures[0]))
+	_, bare, _ := ExtractorPrompt("{{VIEWER_ID}} {{NOW}}\n{{CONVERSATION}}", inputOf(t, o, set.Fixtures[0]))
 	if !strings.Contains(bare, "## Schema notes") {
 		t.Errorf("a template without a ledger gets no schema notes")
 	}

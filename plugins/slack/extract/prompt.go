@@ -15,7 +15,7 @@ import (
 )
 
 // MaxPromptWords caps the extraction prompt's template, counted as space-separated words.
-const MaxPromptWords = 6100
+const MaxPromptWords = 6200
 
 // PromptFile, BriefSchemaFile and CitedFile are the extraction's prompt, its brief's schema and the block
 // that holds the cited items, {{ITEMS}}, in the plugin's profile layer. Untrusted text is defused only of the
@@ -27,6 +27,19 @@ const (
 )
 
 const citedItems = "{{ITEMS}}"
+
+// SystemEnd splits the extraction prompt's template: the part before it is the call's system part, which the
+// agent's prompt cache keeps across calls, and the part after it the call's message.
+const SystemEnd = "{{END_OF_SYSTEM}}"
+
+// SplitTemplate is t's system part and its message, each trimmed; a template without SystemEnd is all message.
+func SplitTemplate(t string) (system, message string) {
+	before, after, ok := strings.Cut(t, SystemEnd)
+	if !ok {
+		return "", t
+	}
+	return strings.TrimSpace(before), strings.TrimSpace(after)
+}
 
 //go:embed schema.json
 var answerSchemaJSON string
@@ -100,14 +113,15 @@ func (p *Prompts) Schema() string { return p.schemaJSON }
 
 var errNoPrompts = errors.New("extract: no prompts")
 
-// Prompt fills the extraction prompt for in; each placeholder is replaced once, so text in the
-// conversation that looks like a placeholder stays as written.
-func Prompt(in Input) (string, error) {
+// Prompt fills the extraction prompt for in: its system part and its message, as SplitTemplate splits the
+// template. Each placeholder is replaced once, so text in the conversation that looks like a placeholder, or
+// like SystemEnd, stays as written.
+func Prompt(in Input) (system, message string, err error) {
 	if in.Prompts == nil {
-		return "", errNoPrompts
+		return "", "", errNoPrompts
 	}
 	if in.Viewer.ID == "" {
-		return "", fmt.Errorf("extract: no viewer")
+		return "", "", fmt.Errorf("extract: no viewer")
 	}
 	lang := in.Language
 	if lang == "" {
@@ -117,7 +131,7 @@ func Prompt(in Input) (string, error) {
 	if name == "" {
 		name = in.Viewer.ID
 	}
-	return strings.NewReplacer(
+	r := strings.NewReplacer(
 		"{{VIEWER_ID}}", in.Viewer.ID,
 		"{{VIEWER_NAME}}", name,
 		"{{NOW}}", in.Now.In(zone(in)).Format("2006-01-02 15:04 MST (Monday)"),
@@ -127,7 +141,9 @@ func Prompt(in Input) (string, error) {
 		"{{CONTEXTS}}", renderContexts(in.Contexts),
 		"{{VOCABULARY}}", VocabularyOf(in.Vocabulary),
 		"{{CONVERSATION}}", Render(in),
-	).Replace(in.Prompts.template), nil
+	)
+	system, message = SplitTemplate(in.Prompts.template)
+	return r.Replace(system), r.Replace(message), nil
 }
 
 // VocabularyOf is the vocabulary line of the prompt.

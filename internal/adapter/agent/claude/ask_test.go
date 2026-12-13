@@ -78,6 +78,28 @@ func TestAskRunsWithoutToolsSettingsOrSessionAndPromptOnStdin(t *testing.T) {
 	}
 }
 
+func TestAskAppendsTheSystemPartToClaudesSystemPrompt(t *testing.T) {
+	var gotArgs []string
+	var gotStdin string
+	sh := func(_ context.Context, _ string, _ []string, stdin, _ string, args ...string) ([]byte, error) {
+		gotArgs, gotStdin = args, stdin
+		return []byte(envelopeJSON(answerJSON, `""`, false)), nil
+	}
+	a := Asker{Bin: "claude", Dir: t.TempDir(), Sh: sh}
+	if _, err := a.Ask(context.Background(), turns.Ask{Tier: turns.TierBalanced, System: "the rules", Prompt: "the conversation"}); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.Index(gotArgs, "--append-system-prompt"); i < 0 || gotArgs[i+1] != "the rules" || gotStdin != "the conversation" {
+		t.Errorf("args %v stdin %q, want the rules appended to the system prompt and the conversation on stdin", gotArgs, gotStdin)
+	}
+	if _, err := a.Ask(context.Background(), turns.Ask{Tier: turns.TierBalanced, Prompt: "the conversation"}); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(gotArgs, "--append-system-prompt") {
+		t.Errorf("a call with no system part appends one: %v", gotArgs)
+	}
+}
+
 func TestAKindWithoutAShellRefusesToMakeAnAsker(t *testing.T) {
 	if _, err := (Agent{}).Asker(t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), "AskSh") {
 		t.Fatalf("err %v", err)

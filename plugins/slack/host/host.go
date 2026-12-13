@@ -41,7 +41,10 @@ func ParseTier(s string) (Tier, error) {
 
 // Ask is a prompt for the host's agent.
 type Ask struct {
-	Tier   Tier
+	Tier Tier
+	// System is read before Prompt as the agent's system prompt, which its
+	// prompt cache keeps across calls that share it; "" is none.
+	System string
 	Prompt string
 	// Schema is the JSON schema the answer matches.
 	Schema string
@@ -91,7 +94,7 @@ func (b Broker) Ask(ctx context.Context, a Ask) (Answer, error) {
 	if a.MeterScope == "" {
 		a.MeterScope = src.CallOf(ctx).MeterScope
 	}
-	req := src.AskRequest{Prompt: a.Prompt, Tier: string(a.Tier), MaxCostUSD: a.MaxCostUSD, MeterScope: a.MeterScope}
+	req := src.AskRequest{System: a.System, Prompt: a.Prompt, Tier: string(a.Tier), MaxCostUSD: a.MaxCostUSD, MeterScope: a.MeterScope}
 	if a.Schema != "" {
 		req.Schema = json.RawMessage(a.Schema)
 	}
