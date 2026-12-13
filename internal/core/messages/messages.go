@@ -116,6 +116,11 @@ type Service struct {
 	mu sync.Mutex
 	// gating serializes opening the messages' gates, so a message gets one.
 	gating sync.Mutex
+	// deciding counts the decisions of each item proposal running now, and decided holds the proposals whose
+	// decision ran while a proposals' reconcile read, nil when none reads; decisionsMu guards both.
+	deciding    map[int64]int
+	decided     map[int64]bool
+	decisionsMu sync.Mutex
 }
 
 func (s *Service) now() time.Time { return s.Clock.Now() }
@@ -578,7 +583,7 @@ func (s *Service) supersedeProposal(ctx context.Context, u unit.Unit, id int64) 
 }
 
 // ReconcileProposals makes one open proposal message, with its gate, per open items.Proposal; one whose
-// proposal is no longer open closes.
+// proposal is no longer open closes, unless a decision of its proposal ran while the reconcile read.
 func (s *Service) ReconcileProposals(ctx context.Context) error {
 	if s.Ledger == nil {
 		return nil
@@ -590,6 +595,8 @@ func (s *Service) ReconcileProposals(ctx context.Context) error {
 func (s *Service) reconcileProposals(ctx context.Context) ([]message.Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ran, stop := s.watchDecisions()
+	defer stop()
 	ps, err := s.Ledger.Proposals(ctx, coreitems.ProposalOpen)
 	if err != nil {
 		return nil, err
@@ -610,6 +617,9 @@ func (s *Service) reconcileProposals(ctx context.Context) ([]message.Message, er
 			continue
 		}
 		have[m.Origin.Proposal] = true
+		if ran(m.Origin.Proposal) {
+			continue
+		}
 		if !pending[m.Origin.Proposal] {
 			answer, err := s.decidedIntent(ctx, m)
 			if err == nil {
@@ -632,6 +642,50 @@ func (s *Service) reconcileProposals(ctx context.Context) ([]message.Message, er
 		gated = append(gated, m)
 	}
 	return gated, errors.Join(errs...)
+}
+
+// decidingProposal marks item proposal id as being decided until done runs. Its gate reads decided as soon as
+// its status is written, before the ledger applies or refuses the decision, so a reconcile that read it then
+// leaves its message to the decision: closing it would lose a proposal whose decision the ledger refuses.
+func (s *Service) decidingProposal(id int64) (done func()) {
+	s.decisionsMu.Lock()
+	defer s.decisionsMu.Unlock()
+	if s.deciding == nil {
+		s.deciding = map[int64]int{}
+	}
+	s.deciding[id]++
+	if s.decided != nil {
+		s.decided[id] = true
+	}
+	return func() {
+		s.decisionsMu.Lock()
+		defer s.decisionsMu.Unlock()
+		if s.deciding[id]--; s.deciding[id] == 0 {
+			delete(s.deciding, id)
+		}
+	}
+}
+
+// watchDecisions records the proposals decided from now until stop runs, those being decided now included; ran
+// says whether one was. One reconcile watches at a time, under mu.
+func (s *Service) watchDecisions() (ran func(id int64) bool, stop func()) {
+	s.decisionsMu.Lock()
+	defer s.decisionsMu.Unlock()
+	s.decided = map[int64]bool{}
+	for id := range s.deciding {
+		s.decided[id] = true
+	}
+	ran = func(id int64) bool {
+		s.decisionsMu.Lock()
+		defer s.decisionsMu.Unlock()
+		return s.decided[id]
+	}
+	stop = func() {
+		s.decisionsMu.Lock()
+		defer s.decisionsMu.Unlock()
+		s.decided = nil
+	}
+	return ran, stop
 }
 
 // decidedIntent is the intent m's newest gate closed with, "" when none closed it.
@@ -917,14 +971,15 @@ func (s *Service) Reanswer(ctx context.Context, id int64, a Answer) (turns.Answe
 // Decide is a resolved proposal gate's consequence: an item proposal is accepted when the gate is approved
 // and rejected otherwise, a workflow's or core rule's goes to OnAnswer, and its message closes. A ledger
 // proposal is decided under the lock ReconcileProposals holds, even when the reconcile already closed its
-// message as its gate decided; one whose operations the ledger refuses stays open on a new gate, and Decide
-// returns ErrNotApplied.
+// message as its gate decided, and a reconcile that reads while Decide runs leaves its message alone; one whose
+// operations the ledger refuses stays open on a new gate, and Decide returns ErrNotApplied.
 func (s *Service) Decide(ctx context.Context, g gate.Gate) error {
 	approved := g.Status == gate.Approved
 	if id, ok := proposalOf(g.Subject); ok {
 		if s.Ledger == nil {
 			return errors.New("no ledger decides item proposals")
 		}
+		defer s.decidingProposal(id)()
 		res, err := s.Ledger.Decide(ctx, id, approved)
 		if err != nil || len(res.Refused) == 0 {
 			return err
@@ -951,6 +1006,7 @@ func (s *Service) Decide(ctx context.Context, g gate.Gate) error {
 		}
 		return s.closeAfter(ctx, m, g.Intent)
 	}
+	defer s.decidingProposal(m.Origin.Proposal)()
 	res, err := s.decideLedger(ctx, m, approved, g.Intent)
 	if err != nil || len(res.Refused) == 0 {
 		return err
