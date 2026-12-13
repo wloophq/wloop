@@ -22,7 +22,7 @@ import (
 type Reader interface {
 	Tasks(ctx context.Context, q task.Query) ([]task.Task, error)
 	// TasksSince is the page after position since: Full, with q's tasks, when since is from another epoch or
-	// ahead of the store; else the tasks written after since's Rev, whatever their category. Order is empty
+	// ahead of the store; else the tasks written after since's Rev, whatever their category. Order and Removed are empty
 	// and Counters zero: the service fills them.
 	TasksSince(ctx context.Context, q task.Query, since Since) (Page, error)
 	// Task reads task id, else follows the aliases of id, hop by hop, to the stored task they lead to: at each
@@ -120,7 +120,10 @@ type Page struct {
 	Tasks []task.Task
 	// Order, on a page that is not Full, are the ids of every task in the view, in its order: a client keeps
 	// the tasks it holds that Order names, in Order's order, so a sorted view stays sorted.
-	Order    []task.ID
+	Order []task.ID
+	// Removed, on a page that is not Full, are the ids of the tasks written since the position, or holding a
+	// unit the caller named, that are not in the view: what a client older than Order drops.
+	Removed  []task.ID
 	Counters task.Counters
 	// Pass is the pass the page was listed in, which a reader of its tasks' facts reuses; nil from a store.
 	Pass *Pass

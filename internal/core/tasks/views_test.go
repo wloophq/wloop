@@ -49,7 +49,7 @@ func TestTasksSincePagesAView(t *testing.T) {
 	}
 	page, err := r.svc.TasksSince(ctx, task.Query{View: "inbox"}, coretasks.Since{Epoch: first.Epoch, Rev: first.Rev}, nil)
 	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"a"}) || page.Tasks[0].Title != "a2" ||
-		!slices.Equal(page.Order, []task.ID{"a"}) || page.Rev <= first.Rev || page.Counters.Views["inbox"] != 1 {
+		!slices.Equal(page.Order, []task.ID{"a"}) || !slices.Equal(page.Removed, []task.ID{"b"}) || page.Rev <= first.Rev || page.Counters.Views["inbox"] != 1 {
 		t.Fatalf("inbox since %+v %v", page, err)
 	}
 	again, err := r.svc.TasksSince(ctx, task.Query{View: "owed"}, coretasks.Since{Epoch: owed.Epoch, Rev: owed.Rev}, nil)
@@ -77,7 +77,8 @@ func TestTasksSinceResendsTheTasksHoldingAMovedUnit(t *testing.T) {
 	}
 	since := coretasks.Since{Epoch: first.Epoch, Rev: first.Rev}
 	page, err := r.svc.TasksSince(ctx, task.Query{View: "inbox"}, since, []unit.Unit{pr, thread, task.UnitOf("d")})
-	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"a", "b", "d"}) || !slices.Equal(page.Order, []task.ID{"a", "b", "d"}) {
+	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"a", "b", "d"}) || !slices.Equal(page.Order, []task.ID{"a", "b", "d"}) ||
+		!slices.Equal(page.Removed, []task.ID{"c"}) {
 		t.Fatalf("the page since naming the units: %+v %v", page, err)
 	}
 	if page, err := r.svc.TasksSince(ctx, task.Query{View: "inbox"}, since, nil); err != nil || len(page.Tasks) != 0 || !slices.Equal(page.Order, []task.ID{"a", "b", "d"}) {
@@ -130,7 +131,8 @@ func TestTasksSinceOrdersASortedPagedView(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := svc.TasksSince(ctx, task.Query{View: "inbox"}, coretasks.Since{Epoch: first.Epoch, Rev: first.Rev}, nil)
-	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"b", "d"}) || !slices.Equal(page.Order, []task.ID{"b", "d", "a"}) {
+	if err != nil || page.Full || !slices.Equal(pageIDs(page.Tasks), []task.ID{"b", "d"}) || !slices.Equal(page.Order, []task.ID{"b", "d", "a"}) ||
+		!slices.Equal(page.Removed, []task.ID{"c"}) {
 		t.Fatalf("the page since: tasks %v order %v full %v %v", pageIDs(page.Tasks), page.Order, page.Full, err)
 	}
 	whole, err := svc.TasksSince(ctx, task.Query{View: "inbox"}, coretasks.Since{}, nil)

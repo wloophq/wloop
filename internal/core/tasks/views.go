@@ -574,8 +574,9 @@ func (s *Service) counts(ctx context.Context, area string, all []task.Task, keep
 }
 
 // TasksSince is q's page after since with the counters of q's area. A paged view's page from the same epoch
-// lists the tasks written after since and the tasks holding one of units that are in the view, and orders
-// every task of the view; any other view's page is Full, at the store's position.
+// lists the tasks written after since and the tasks holding one of units that are in the view, orders every task
+// of the view and removes those of the others that are not in it; any other view's page is Full, at the store's
+// position.
 func (s *Service) TasksSince(ctx context.Context, q task.Query, since Since, units []unit.Unit) (Page, error) {
 	spec, err := s.spec(q.View)
 	if err != nil {
@@ -604,7 +605,7 @@ func (s *Service) TasksSince(ctx context.Context, q task.Query, since Since, uni
 		p.Full = true
 		p.Tasks, err = s.list(ctx, spec, q, all)
 	default:
-		p.Tasks, p.Order, err = s.delta(ctx, spec, q, all, withHolding(p.Tasks, all, units))
+		p.Tasks, p.Order, p.Removed, err = s.delta(ctx, spec, q, all, withHolding(p.Tasks, all, units))
 	}
 	if err != nil {
 		return Page{}, err
@@ -688,11 +689,12 @@ func (n Snapshot) Counts(ctx context.Context, area string) (task.Counters, error
 	return n.s.counts(WithPass(ctx, n.pass), area, n.pass.Tasks, nil)
 }
 
-// delta is the order of q's view over all and, in that order, those of changed that are in it.
-func (s *Service) delta(ctx context.Context, spec ViewSpec, q task.Query, all, changed []task.Task) (in []task.Task, order []task.ID, err error) {
+// delta is the order of q's view over all, in that order those of changed that are in it, and the ids of those
+// that are not.
+func (s *Service) delta(ctx context.Context, spec ViewSpec, q task.Query, all, changed []task.Task) (in []task.Task, order, removed []task.ID, err error) {
 	listed, err := s.list(ctx, spec, q, all)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	written := make(map[task.ID]bool, len(changed))
 	for _, e := range changed {
@@ -703,7 +705,13 @@ func (s *Service) delta(ctx context.Context, spec ViewSpec, q task.Query, all, c
 		order = append(order, e.ID)
 		if written[e.ID] {
 			in = append(in, e)
+			delete(written, e.ID)
 		}
 	}
-	return in, order, nil
+	for _, e := range changed {
+		if written[e.ID] {
+			removed = append(removed, e.ID)
+		}
+	}
+	return in, order, removed, nil
 }

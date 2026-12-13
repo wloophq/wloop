@@ -517,7 +517,11 @@ type TasksPage struct {
 	// Order, on a page that is not Full, are the ids of every task in the view, in its order: a client keeps the
 	// tasks it holds and those of Tasks that Order names, in Order's order, and reads the list whole when Order
 	// names one it holds nowhere.
-	Order    []string `json:"order,omitzero"`
+	Order []string `json:"order,omitzero"`
+	// Removed, on a page that is not Full, are the ids of the tasks written since the position, or holding a
+	// named unit, that left the view: what a client older than Order drops. It stays for those clients until
+	// the next major Version.
+	Removed  []string `json:"removed"`
 	Counters Counters `json:"counters"`
 	// Loading are the plugins whose units are not all reported yet.
 	Loading []Loading `json:"loading,omitempty"`
