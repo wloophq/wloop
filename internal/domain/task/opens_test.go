@@ -32,20 +32,20 @@ func TestTheProfileReadsTheFactsOfEachOpenItemThatWaitsOnSomeoneElse(t *testing.
 		want task.ItemFacts
 	}{
 		"requested": {it: item("a", owedBy(ana)), f: facts(),
-			want: task.ItemFacts{UnitProvider: "github", Waits: true, RequestedByMe: true}},
+			want: task.ItemFacts{UnitProvider: "github", Kind: "request", Waits: true, RequestedByMe: true}},
 		"assigned alone": {it: item("a", func(it *items.Item) {
 			it.Requester, it.Assignees, it.WaitingOn = ana, []items.Person{meP}, []items.Person{bob}
 		}),
-			f: facts(), want: task.ItemFacts{UnitProvider: "github", Waits: true, AssignedToMe: true}},
+			f: facts(), want: task.ItemFacts{UnitProvider: "github", Kind: "request", Waits: true, AssignedToMe: true}},
 		"assigned beside one who owes it": {it: item("a", func(it *items.Item) {
 			it.Requester, it.Assignees, it.WaitingOn = ana, []items.Person{meP, bob}, []items.Person{bob}
-		}), f: facts(), want: task.ItemFacts{UnitProvider: "github", Waits: true}},
+		}), f: facts(), want: task.ItemFacts{UnitProvider: "github", Kind: "request", Waits: true}},
 		"followed": {it: item("a", func(it *items.Item) { it.Requester, it.WaitingOn = ana, []items.Person{bob} }), f: facts(followed),
-			want: task.ItemFacts{UnitProvider: "github", Waits: true, UnitFollowed: true}},
+			want: task.ItemFacts{UnitProvider: "github", Kind: "request", Waits: true, UnitFollowed: true}},
 		"the unit's own key, waiting on nobody": {it: item("gh:follow", keyed, func(it *items.Item) { it.WaitingOn = nil }), f: facts(),
-			want: task.ItemFacts{UnitProvider: "github", UnitKey: true}},
+			want: task.ItemFacts{UnitProvider: "github", Kind: "request", UnitKey: true}},
 		"held by an open task": {it: slackItem(askThread, "s1", owedBy(ana)), f: onUnit(askThread), have: true,
-			want: task.ItemFacts{UnitProvider: "slack", Waits: true, RequestedByMe: true, Held: true}},
+			want: task.ItemFacts{UnitProvider: "slack", Kind: "request", Waits: true, RequestedByMe: true, Held: true}},
 	}
 	for name, c := range cases {
 		var have []task.Task

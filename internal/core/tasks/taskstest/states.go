@@ -137,8 +137,16 @@ func (bundledStates) Opens(f task.ItemFacts) (bool, error) {
 		(f.Waits || f.UnitKey) && (f.RequestedByMe || f.AssignedToMe || f.UnitFollowed)), nil
 }
 
+// Ready is the bundled opens.ready.
+func (bundledStates) Ready(f task.ItemFacts) (bool, error) {
+	return f.UnitProvider == "slack" && f.SelfAssigned && f.Kind != "decision", nil
+}
+
 // UnitTask is the bundled unit_task.providers.
 func (bundledStates) UnitTask(p unit.ProviderID) bool { return p == "slack" }
+
+// ReopensDropped is the bundled unit_task.reopen_dropped.
+func (bundledStates) ReopensDropped(p unit.ProviderID) bool { return p == "slack" }
 
 // AsksTitle is the bundled derived.title, which the core may not render.
 func (bundledStates) AsksTitle(first string, more int) (string, error) {

@@ -24,11 +24,12 @@ const itemOpen items.State = "open"
 // once it holds nothing more, but a task the user dropped keeps the items it holds. A key no task holds that
 // names f.Unit goes to the unit's own task (UnitTask) while it is open, else to the oldest open task holding
 // f.Unit as a link, such as a task you started whose pull request was attached, else to its own closed one;
-// any other gets a new task, DerivedID of the key, in the first state of the category its first item proposes
-// (items.Item.Initial), else the inbox for an item waiting on Me and the ready category for any other. A new
-// task takes the item's contexts and deadline in the properties of RoleContexts and RoleDeadline, and the kind
-// f.Kind names, as the plugin writes them. A derived task holding the items of one key of f.Unit alone, and
-// merged with none, is titled st.AsksTitle over its oldest ask.
+// any other gets a new task, DerivedID of the key, in the first state of the category its items start in: the
+// inbox when one of them does, else its first item's. An item starts in the category it proposes
+// (items.Item.Initial), else, waiting on Me, in the inbox unless st.Ready says it is ready, and any other in
+// the ready category. A new task takes the item's contexts and deadline in the properties of RoleContexts and
+// RoleDeadline, and the kind f.Kind names, as the plugin writes them. A derived task holding the items of one
+// key of f.Unit alone, and merged with none, is titled st.AsksTitle over its oldest ask.
 //
 // A derived task none of whose items calls for it any more is resolved into the done category, saying whether
 // its items resolved or an open one no longer calls for it. The task of a key that names f.Unit, the unit's
@@ -40,9 +41,12 @@ const itemOpen items.State = "open"
 // done task moves back into the ready category with Changed set only when its unit asks something new of Me,
 // an item waiting on Me that the task did not hold or that asked again after the task last closed, or when an
 // item the task held as resolved opens again after that; an item that opens again on an open task sets
-// Changed and keeps its state. A task the user dropped stays dropped.
+// Changed and keeps its state. A task in the inbox all of whose items are ready moves into the ready category,
+// Changed. A task the user dropped stays dropped, but the unit's own task, when st.ReopensDropped says so of
+// its provider, comes back into the inbox, Changed, on a new ask of Me: an item waiting on Me that the task did
+// not hold or that asked again after the task was dropped.
 //
-// Never changes the state, the parent or a property the user set, except to resolve and to reopen as said.
+// Never changes the state, the parent or a property the user set, except to resolve, reopen and move as said.
 //
 // Due: items.Item.Deadline in RFC 3339 is taken as is; "YYYY-MM-DD" is 18:00 in now's location that day;
 // anything else is none.
@@ -68,11 +72,12 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now 
 	keyed := keyHolders(f, its, byID, order, st)
 	wanted := map[ID][]items.Item{}
 	initials := map[ID]Category{}
+	unready := map[ID]bool{}
 	var created []ID
 	var out []Change
 	for _, it := range its {
 		id, held := holder[refOf(f, it)]
-		initial, ok, err := calls(f, it, me, held && byID[id].Open(), it.TaskKey == ownKey && !grouped, st)
+		initial, ok, ready, err := calls(f, it, me, held && byID[id].Open(), it.TaskKey == ownKey && !grouped, st)
 		if err != nil {
 			return nil, err
 		}
@@ -88,11 +93,16 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now 
 				id = into
 			}
 		}
-		if _, known := byID[id]; !known && len(wanted[id]) == 0 {
-			created = append(created, id)
-			initials[id] = initial
+		if _, known := byID[id]; !known {
+			if len(wanted[id]) == 0 {
+				created = append(created, id)
+				initials[id] = initial
+			} else if initial == CategoryInbox {
+				initials[id] = initial
+			}
 		}
 		wanted[id] = append(wanted[id], it)
+		unready[id] = unready[id] || !ready
 	}
 	for _, id := range created {
 		e, err := newTask(id, f, wanted[id], initials[id], st, now)
@@ -115,7 +125,7 @@ func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now 
 		var err error
 		switch ws, ok := wanted[id]; {
 		case ok:
-			e, why, err = update(kept, f, ws, me, st, now)
+			e, why, err = update(kept, f, ws, !unready[id], me, st, now)
 		case hasOwn && id == own && old.Origin != OriginGate:
 			e.Items, e.Resolved = unheld(kept, f.Unit)
 			why = "no item calls for it"
@@ -348,27 +358,35 @@ func unheld(old Task, u unit.Unit) (held, resolved []ItemRef) {
 	return held, settle(old.Resolved, here...)
 }
 
-// calls says whether item it calls for a task, and the category a new task of it starts in: an open item that
-// waits on Me does, any other open item when st.Opens says so of it. held says that an open task holds it,
-// unitKey that its plugin keys it on f.Unit.
-func calls(f UnitFacts, it items.Item, me Me, held, unitKey bool, st Rules) (Category, bool, error) {
+// calls says whether item it calls for a task, the category a new task of it starts in, and whether it is
+// ready: an open item that waits on Me calls for one, in the inbox, or in the ready category and ready when
+// st.Ready says so of it; any other open item calls for one, in the ready category, when st.Opens says so of
+// it. A category its plugin proposes (items.Item.Initial) wins over both. held says that an open task holds
+// it, unitKey that its plugin keys it on f.Unit.
+func calls(f UnitFacts, it items.Item, me Me, held, unitKey bool, st Rules) (start Category, ok, ready bool, err error) {
 	if it.State != itemOpen {
-		return "", false, nil
+		return "", false, false, nil
 	}
-	start, ok := CategoryInbox, true
-	if !waitsOnMe(it, me) {
-		var err error
-		start = CategoryReady
-		ok, err = st.Opens(ItemFacts{UnitProvider: f.Unit.Provider, UnitFollowed: f.Cares, Waits: len(it.WaitingOn) > 0,
-			UnitKey: unitKey, RequestedByMe: isMe(it.Requester, me), AssignedToMe: assignedToMe(it, me), Held: held})
-		if err != nil {
-			return "", false, err
+	facts := ItemFacts{UnitProvider: f.Unit.Provider, UnitFollowed: f.Cares, Kind: it.Kind,
+		Waits:        slices.ContainsFunc(it.WaitingOn, func(p items.Person) bool { return !isMe(p, me) }),
+		SelfAssigned: it.Basis == items.SelfAssigned && slices.ContainsFunc(it.Assignees, func(p items.Person) bool { return isMe(p, me) }),
+		UnitKey:      unitKey, RequestedByMe: isMe(it.Requester, me), AssignedToMe: assignedToMe(it, me), Held: held}
+	start, ok = CategoryReady, true
+	if waitsOnMe(it, me) {
+		start = CategoryInbox
+		if ready, err = st.Ready(facts); err != nil {
+			return "", false, false, err
 		}
+		if ready {
+			start = CategoryReady
+		}
+	} else if ok, err = st.Opens(facts); err != nil {
+		return "", false, false, err
 	}
 	if it.Initial != "" {
 		start = Category(it.Initial)
 	}
-	return start, ok, nil
+	return start, ok, ready, nil
 }
 
 // resolvedWhy is why old, none of whose items of f.Unit calls for it any more, resolves.
@@ -413,13 +431,15 @@ func newTask(id ID, f UnitFacts, ws []items.Item, initial Category, st Rules, no
 // the user set: old holds of f.Unit's items exactly ws, and keeps the others it held as Resolved. A task a gate
 // opened on the unit before its items came becomes the derived task of the unit's key, and a unit's own task
 // reconcile dropped once nobody followed the unit comes back into the ready category, Changed, when it is
-// followed again. An item old does not hold opened again marks an open task Changed; a done task moves back
-// into the ready category, Changed, only for an item waiting on me that it did not hold or that asked again
-// after old closed, or for an item it held as resolved that opened again after that.
-func update(old Task, f UnitFacts, ws []items.Item, me Me, st Rules, now time.Time) (Task, string, error) {
+// followed again. An item old does not hold opened again marks an open task Changed. A new ask, an item waiting
+// on me that old did not hold or that asked again after old closed, moves a done task back into the ready
+// category, Changed, as does an item it held as resolved that opened again after that; it moves the unit's own
+// task the user dropped back into the inbox, Changed, when st.ReopensDropped says so of the unit's provider. A
+// task in the inbox that holds ws alone, all of them ready, moves into the ready category, Changed.
+func update(old Task, f UnitFacts, ws []items.Item, ready bool, me Me, st Rules, now time.Time) (Task, string, error) {
 	e := old
 	e.Items = slices.DeleteFunc(slices.Clone(old.Items), func(r ItemRef) bool { return r.Unit == f.Unit })
-	reopened, back := false, false
+	reopened, asks, back, own := false, false, false, false
 	closed := old.openChangedAt()
 	var calling []ItemRef
 	for _, it := range ws {
@@ -427,8 +447,9 @@ func update(old Task, f UnitFacts, ws []items.Item, me Me, st Rules, now time.Ti
 		calling = append(calling, r)
 		fresh := !slices.Contains(old.Items, r)
 		reopened = reopened || fresh
-		back = back || waitsOnMe(it, me) && (fresh || askedAt(it).After(closed)) ||
-			slices.Contains(old.Resolved, r) && it.UpdatedAt.After(closed)
+		asks = asks || waitsOnMe(it, me) && (fresh || askedAt(it).After(closed))
+		back = back || slices.Contains(old.Resolved, r) && it.UpdatedAt.After(closed)
+		own = own || it.TaskKey == f.Unit.String()
 		if !slices.Contains(e.Items, r) {
 			e.Items = append(e.Items, r)
 		}
@@ -459,16 +480,28 @@ func update(old Task, f UnitFacts, ws []items.Item, me Me, st Rules, now time.Ti
 		e.Changed = true
 		return e, "its unit is followed again", nil
 	}
+	why := "items changed"
 	switch {
-	case old.Category == CategoryDone && back:
+	case old.Category == CategoryDone && (asks || back):
 		if err := e.MoveTo(CategoryReady, st); err != nil {
 			return e, "", err
 		}
-	case !reopened || old.Category == CategoryDropped || old.Category == CategoryDone:
-		return e, "items changed", nil
+		e.Changed, why = true, "an item reopened"
+	case droppedByUser(old) && asks && own && st.ReopensDropped(f.Unit.Provider):
+		if err := e.MoveTo(CategoryInbox, st); err != nil {
+			return e, "", err
+		}
+		e.Changed, why = true, "its unit asks something new of you"
+	case reopened && old.Open():
+		e.Changed, why = true, "an item reopened"
 	}
-	e.Changed = true
-	return e, "an item reopened", nil
+	if e.Category == CategoryInbox && ready && len(e.Items) == len(ws) {
+		if err := e.MoveTo(CategoryReady, st); err != nil {
+			return e, "", err
+		}
+		e.Changed, why = true, "you took on what it asks"
+	}
+	return e, why, nil
 }
 
 // oneKey says whether every item of ws has the same task key.

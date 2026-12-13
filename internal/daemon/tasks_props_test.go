@@ -86,8 +86,16 @@ func (p *profileStates) Opens(f task.ItemFacts) (bool, error) {
 	return p.opens(f), nil
 }
 
+func (p *profileStates) Ready(f task.ItemFacts) (bool, error) {
+	return taskstest.BundledStates.Ready(f)
+}
+
 func (p *profileStates) UnitTask(provider unit.ProviderID) bool {
 	return taskstest.BundledStates.UnitTask(provider)
+}
+
+func (p *profileStates) ReopensDropped(provider unit.ProviderID) bool {
+	return taskstest.BundledStates.ReopensDropped(provider)
 }
 
 func (p *profileStates) AsksTitle(first string, more int) (string, error) {

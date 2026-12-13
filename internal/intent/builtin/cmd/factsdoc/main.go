@@ -46,7 +46,7 @@ var intentGroups = []group{
 // groupNotes are the sentences some intent groups carry under their heading.
 var groupNotes = map[string]string{
 	"A draft's facts (`draft.*`)":                           "A draft's action reads the facts of the `draft_action` slot. `draft.proposer` and `draft.delivery` are in [the draft approval facts](#draft-approval-facts).",
-	"An item that may open a task (`item.*`; slot `opens`)": "`tasks.toml`'s `opens.expr` reads these of each open item that does not wait on you, on the unit whose items are reconciled.",
+	"An item that may open a task (`item.*`; slot `opens`)": "`tasks.toml`'s `opens.expr` reads these of each open item that does not wait on you, and `opens.ready` of each that does, on the unit whose items are reconciled.",
 }
 
 // workflowGroups title the workflow facts' subsections, one per slot of

@@ -171,14 +171,19 @@ task.prop.owner != "" ? task.prop.owner :
 task.turns_running > 0 || task.items_open > 0 ? "" : "me"'''
 
 # Which items open a task. An open item that waits on you always opens
-# one, in the Inbox. Any other open item calls for a task where expr,
-# over the item's facts (item.*), holds: it opens one in Next, or keeps
-# the open task holding it; a task none of whose items calls for it any
-# more is done. Here, in Slack, only what waits on you. Elsewhere an item
-# that waits on someone else, or a pull request's own item that waits on
-# nobody, when you requested it, are assigned it while no other assignee
-# owes it, or care about its unit; and an open task keeps an item it
-# holds while the item waits on someone, unless it is the unit's own.
+# one, in the Inbox, or in Next where ready, over the item's facts
+# (item.*), holds: an Inbox task all of whose items are ready moves to
+# Next, marked changed. Here, in Slack, work you took on yourself, a
+# commitment you wrote or an ask you accepted, but a decision: the Inbox
+# keeps what still asks you to decide. A pull request's plugin proposes
+# each item's state itself. Any other open item calls for a task where
+# expr holds: it opens one in Next, or keeps the open task holding it; a
+# task none of whose items calls for it any more is done. Here, in Slack,
+# only what waits on you. Elsewhere an item that waits on someone else,
+# or a pull request's own item that waits on nobody, when you requested
+# it, are assigned it while no other assignee owes it, or care about its
+# unit; and an open task keeps an item it holds while the item waits on
+# someone, unless it is the unit's own.
 
 [opens]
 expr = '''
@@ -186,14 +191,19 @@ item.unit_provider != "slack" && (
   item.held && item.waits && !item.unit_key ||
   (item.waits || item.unit_key) && (item.requested_by_me || item.assigned_to_me || item.unit_followed)
 )'''
+ready = 'item.unit_provider == "slack" && item.self_assigned && item.kind != "decision"'
 
 # The providers every item of whose units is an ask of the unit's one task:
 # a Slack thread or DM topic with several asks of you is one task holding
 # them all, as a pull request is. The items of any other provider are each
 # their own task, unless their plugin keys them, as GitHub keys a pull
-# request's on the pull request.
+# request's on the pull request. reopen_dropped are the providers whose
+# unit's task, once you dropped it, comes back to the Inbox on a new ask
+# of you there; the asks it held when you dropped it stay dropped. A pull
+# request's task you dropped stays dropped.
 [unit_task]
-providers = ["slack"]
+providers      = ["slack"]
+reopen_dropped = ["slack"]
 
 # The title of a task the loop derives from items: .first is the summary of
 # its oldest ask, .more how many other asks it holds.

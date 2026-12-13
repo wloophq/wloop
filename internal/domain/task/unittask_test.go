@@ -178,3 +178,67 @@ func TestAProfileThatGroupsNoProviderKeepsOneTaskPerSlackAsk(t *testing.T) {
 		t.Fatalf("tasks %+v", es)
 	}
 }
+
+// dismissed is e as the user dropped it at.
+func dismissed(e task.Task, at time.Time) task.Task {
+	e.State, e.Category, e.Changed, e.Updated, e.OpenChanged = "trash", task.CategoryDropped, false, at, at
+	return e
+}
+
+func TestADroppedConversationComesBackToTheInboxOnANewAsk(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1")}
+	dropped := dismissed(only(t, reconcile(t, onUnit(askThread), its, nil, now)), now.Add(time.Hour))
+	if cs := reconciled(t, onUnit(askThread), its, me, []task.Task{dropped}, bundled, now.Add(2*time.Hour)); len(cs) != 0 {
+		t.Fatalf("a re-extraction of the ask I dismissed: %+v", cs)
+	}
+	its = append(its, slackItem(askThread, "s2", createdAt(now.Add(90*time.Minute))))
+	cs := reconciled(t, onUnit(askThread), its, me, []task.Task{dropped}, bundled, now.Add(2*time.Hour))
+	if len(cs) != 1 || cs[0].Why != "its unit asks something new of you" {
+		t.Fatalf("changes %+v", cs)
+	}
+	e := cs[0].Task
+	if e.ID != dropped.ID || e.Category != task.CategoryInbox || !e.Changed || !slices.Equal(e.Items, []task.ItemRef{ref(askThread, "s1"), ref(askThread, "s2")}) {
+		t.Fatalf("task %+v", e)
+	}
+}
+
+func TestADroppedConversationComesBackWhenAnAskItHeldAsksAgain(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1")}
+	dropped := dismissed(only(t, reconcile(t, onUnit(askThread), its, nil, now)), now.Add(time.Hour))
+	its[0].Origin.At = now.Add(90 * time.Minute)
+	if e := only(t, reconcile(t, onUnit(askThread), its, []task.Task{dropped}, now.Add(2*time.Hour))); e.Category != task.CategoryInbox || !e.Changed {
+		t.Fatalf("the ask I dismissed asked again: %+v", e)
+	}
+}
+
+func TestADroppedConversationComesBackReadyForWorkITookOn(t *testing.T) {
+	dropped := dismissed(only(t, reconcile(t, onUnit(askThread), []items.Item{slackItem(askThread, "s1")}, nil, now)), now.Add(time.Hour))
+	its := []items.Item{slackItem(askThread, "s1", resolved), slackItem(askThread, "s2", accepted, createdAt(now.Add(90*time.Minute)))}
+	if e := only(t, reconcile(t, onUnit(askThread), its, []task.Task{dropped}, now.Add(2*time.Hour))); e.Category != task.CategoryReady || !e.Changed {
+		t.Fatalf("a commitment I made in a conversation I dismissed: %+v", e)
+	}
+}
+
+func TestADroppedConversationStaysDroppedWhenTheProfileKeepsItSo(t *testing.T) {
+	its := []items.Item{slackItem(askThread, "s1")}
+	dropped := dismissed(only(t, reconcile(t, onUnit(askThread), its, nil, now)), now.Add(time.Hour))
+	its = append(its, slackItem(askThread, "s2"))
+	e := only(t, apply([]task.Task{dropped}, reconciled(t, onUnit(askThread), its, me, []task.Task{dropped}, keepsDropped{}, now.Add(2*time.Hour))))
+	if e.Category != task.CategoryDropped || len(e.Items) != 2 {
+		t.Fatalf("a new ask on a profile that keeps dropped tasks dropped: %+v", e)
+	}
+}
+
+func TestADroppedPullRequestTaskStaysDroppedOnANewAsk(t *testing.T) {
+	dropped := dismissed(only(t, reconcile(t, facts(followed), []items.Item{item("gh:attention", keyed)}, nil, now)), now.Add(time.Hour))
+	its := []items.Item{item("gh:attention", keyed, resolved), item("gh:review", keyed, createdAt(now.Add(90*time.Minute)))}
+	e := only(t, reconcile(t, facts(followed), its, []task.Task{dropped}, now.Add(2*time.Hour)))
+	if e.Category != task.CategoryDropped || !slices.Contains(e.Items, ref(pr, "gh:review")) {
+		t.Fatalf("a new ask on a pull request I dismissed: %+v", e)
+	}
+}
+
+// keepsDropped is the bundled profile with no provider whose dropped unit task comes back.
+type keepsDropped struct{ bundledStates }
+
+func (keepsDropped) ReopensDropped(unit.ProviderID) bool { return false }

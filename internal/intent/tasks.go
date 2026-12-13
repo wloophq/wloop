@@ -74,9 +74,16 @@ type TasksDef struct {
 	// the profile has none.
 	OpensExpr string
 	OpensRule *expr.Program
+	// ReadyExpr is opens.ready as written; ReadyRule is it compiled over the facts of builtin.OpensSlot, nil when
+	// the profile has none.
+	ReadyExpr string
+	ReadyRule *expr.Program
 	// UnitTaskProviders are unit_task.providers: the providers whose units' items are asks of their unit's one
 	// task.
 	UnitTaskProviders []string
+	// ReopenDroppedProviders are unit_task.reopen_dropped: the providers whose unit's own task, once you dropped
+	// it, comes back on a new ask of you.
+	ReopenDroppedProviders []string
 	// AsksTitleText is derived.title as written; AsksTitleTmpl is it parsed, nil when the profile has none.
 	AsksTitleText string
 	AsksTitleTmpl *template.Template
@@ -403,11 +410,13 @@ type mOwedBy struct {
 }
 
 type mOpens struct {
-	Expr *string `toml:"expr"`
+	Expr  *string `toml:"expr"`
+	Ready *string `toml:"ready"`
 }
 
 type mUnitTask struct {
-	Providers []string `toml:"providers"`
+	Providers     []string `toml:"providers"`
+	ReopenDropped []string `toml:"reopen_dropped"`
 }
 
 type mDerived struct {
@@ -450,6 +459,7 @@ type tasksLoad struct {
 	survivors map[string]ref
 	owed      *ref
 	opens     *ref
+	ready     *ref
 	// detail are the verbs detail.verbs names, checked once every layer's verbs are read.
 	detail []ref
 	// roles are the file that gave each role its property: a later layer's moves it, one file gives it once.
@@ -506,11 +516,20 @@ func (l *tasksLoad) merge(file string, src []byte) Problems {
 		l.owed = &ref{s, "owed_by.expr", l.def.OwedBy}
 	}
 	if m.Opens != nil {
-		text(s, "opens.expr", m.Opens.Expr, &l.def.OpensExpr)
-		l.opens = &ref{s, "opens.expr", l.def.OpensExpr}
+		if m.Opens.Expr != nil {
+			text(s, "opens.expr", m.Opens.Expr, &l.def.OpensExpr)
+			l.opens = &ref{s, "opens.expr", l.def.OpensExpr}
+		}
+		if m.Opens.Ready != nil {
+			text(s, "opens.ready", m.Opens.Ready, &l.def.ReadyExpr)
+			l.ready = &ref{s, "opens.ready", l.def.ReadyExpr}
+		}
 	}
 	if m.UnitTask != nil && m.UnitTask.Providers != nil {
 		l.def.UnitTaskProviders = slices.Clone(m.UnitTask.Providers)
+	}
+	if m.UnitTask != nil && m.UnitTask.ReopenDropped != nil {
+		l.def.ReopenDroppedProviders = slices.Clone(m.UnitTask.ReopenDropped)
 	}
 	if m.Derived != nil && m.Derived.Title != nil {
 		l.mergeAsksTitle(s, *m.Derived.Title)
@@ -810,15 +829,21 @@ func (l *tasksLoad) check(gates *GatesDef) Problems {
 		}
 		l.def.Owed = prog
 	}
-	if r := l.opens; r != nil && strings.TrimSpace(r.name) != "" {
-		prog, err := expr.Compile(r.name, builtin.Env(builtin.OpensSlot, nil))
+	for _, c := range []struct {
+		r    *ref
+		into **expr.Program
+	}{{l.opens, &l.def.OpensRule}, {l.ready, &l.def.ReadyRule}} {
+		if c.r == nil || strings.TrimSpace(c.r.name) == "" {
+			continue
+		}
+		prog, err := expr.Compile(c.r.name, builtin.Env(builtin.OpensSlot, nil))
 		if err != nil {
 			msg, snippet := exprMsg(err)
-			p := r.s.problem(r.path, "%s", msg)
+			p := c.r.s.problem(c.r.path, "%s", msg)
 			p.Snippet = snippet
 			out = append(out, p)
 		}
-		l.def.OpensRule = prog
+		*c.into = prog
 	}
 	survivors := SurvivorEnv(l.def)
 	for _, path := range slices.Sorted(maps.Keys(l.survivors)) {
@@ -892,9 +917,28 @@ func (d TasksDef) Opens(f task.ItemFacts) (bool, error) {
 	return ok, nil
 }
 
+// Ready says whether an open item that waits on you needs no clarifying, so its task starts in the ready
+// category, as opens.ready says over its facts; false when the profile has none.
+func (d TasksDef) Ready(f task.ItemFacts) (bool, error) {
+	if d.ReadyRule == nil {
+		return false, nil
+	}
+	ok, err := d.ReadyRule.Holds(builtin.OpensFacts(f))
+	if err != nil {
+		return false, fmt.Errorf("tasks.toml opens.ready: %w", err)
+	}
+	return ok, nil
+}
+
 // UnitTask says whether the items of p's units are asks of their unit's one task: unit_task.providers names p.
 func (d TasksDef) UnitTask(p dunit.ProviderID) bool {
 	return slices.Contains(d.UnitTaskProviders, string(p))
+}
+
+// ReopensDropped says whether a unit of p's own task you dropped comes back on a new ask of you:
+// unit_task.reopen_dropped names p.
+func (d TasksDef) ReopensDropped(p dunit.ProviderID) bool {
+	return slices.Contains(d.ReopenDroppedProviders, string(p))
 }
 
 // AsksTitle is derived.title over first, the summary of a task's oldest ask, and more, how many other asks it

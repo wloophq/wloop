@@ -133,13 +133,15 @@ A draft's action reads the facts of the `draft_action` slot. `draft.proposer` an
 
 ### An item that may open a task (`item.*`; slot `opens`)
 
-`tasks.toml`'s `opens.expr` reads these of each open item that does not wait on you, on the unit whose items are reconciled.
+`tasks.toml`'s `opens.expr` reads these of each open item that does not wait on you, and `opens.ready` of each that does, on the unit whose items are reconciled.
 
 | Fact | Type | Slots | Meaning |
 |---|---|---|---|
 | `item.unit_provider` | string | opens | The provider of the item's unit, such as github or slack. |
 | `item.unit_followed` | bool | opens | You care about the item's unit: a pull request in scope, adopted or tracked, a Slack thread you follow or a 1:1 DM with a person. |
-| `item.waits` | bool | opens | The item waits on someone, who is never you. |
+| `item.kind` | string | opens | The item's kind: request, question, decision or todo. |
+| `item.waits` | bool | opens | The item waits on someone other than you. |
+| `item.self_assigned` | bool | opens | You took the item on yourself: you are its assignee by basis self_assigned, as the Slack extractor records a commitment you wrote or an ask you accepted. |
 | `item.unit_key` | bool | opens | The item's task key names its unit, as a plugin keys the unit's own task, such as a pull request's. |
 | `item.requested_by_me` | bool | opens | You requested the item. |
 | `item.assigned_to_me` | bool | opens | You are an assignee of the item while no other assignee is someone it waits on. |

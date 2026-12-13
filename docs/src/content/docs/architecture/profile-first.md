@@ -47,7 +47,7 @@ Manifests name Go through a closed vocabulary, listed in `internal/intent/builti
 
 Some decisions stay in Go as mechanism and are exposed as facts for the profile to act on:
 
-- which tasks exist (`task.Reconcile` in `internal/domain/task/reconcile.go`: one task per task key of the items that wait on you, or that `tasks.toml`'s `opens.expr` says call for one over the `item.*` facts they are given; an item's key is the one its plugin gives it, else its unit's when `unit_task.providers` names the unit's provider, else its own id);
+- which tasks exist (`task.Reconcile` in `internal/domain/task/reconcile.go`: one task per task key of the items that wait on you, or that `tasks.toml`'s `opens.expr` says call for one over the `item.*` facts they are given; an item's key is the one its plugin gives it, else its unit's when `unit_task.providers` names the unit's provider, else its own id; the task of an item that waits on you starts in the inbox, or in the ready category where `opens.ready` says the item is ready, and a dropped unit task comes back on a new ask where `unit_task.reopen_dropped` names its provider);
 - when a plugin's unit has ended (`<slot>.ended`, such as `pr.ended` and `slack.ended`), which `task.link_ended` reads; whether a turn attaches its results to its task is the intent's (`record.attach_url`, `drafts.attach_posts`), and closing the task is the `task-results-ended` workflow's;
 - working-day arithmetic and who owes an item;
 - the GitHub round planners' due logic (`pr.first.due`, `pr.review.action`, `pr.address.due`);

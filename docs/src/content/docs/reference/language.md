@@ -267,10 +267,12 @@ Every key a profile file or `config.toml` may set, with its kind, its values and
 - `states.<name>.label` (string, localized): The name people read.
 - `owed_by` (table): Who owes a task's next step.
 - `owed_by.expr` (string): An expression over the task's facts whose value, me or a person's key, is task.owed_by.
-- `opens` (table): Which items open a task besides those that wait on you.
-- `opens.expr` (predicate): A predicate over each open item that does not wait on you (item.*, the facts of the slot opens): where it holds, the item calls for a task, so it opens one in the ready category or keeps the open task holding it; where it holds not, a derived task none of whose items calls for it resolves. An item that waits on you always opens one, in the inbox.
+- `opens` (table): Which items open a task, and in which category.
+- `opens.expr` (predicate): A predicate over each open item that does not wait on you (item.*, the facts of the slot opens): where it holds, the item calls for a task, so it opens one in the ready category or keeps the open task holding it; where it holds not, a derived task none of whose items calls for it resolves. An item that waits on you always opens one, in the inbox unless opens.ready holds of it.
+- `opens.ready` (predicate): A predicate over each open item that waits on you (item.*, the facts of the slot opens): where it holds, the item needs no clarifying, such as work you took on, so it opens its task in the ready category; a task in the inbox all of whose items it holds of, and that holds nothing else, moves to the ready category, marked changed. A task you moved yourself keeps its state.
 - `unit_task` (table): Which items are asks of their unit's one task.
 - `unit_task.providers` (list of strings): The providers, such as slack, every item of whose units, unless its plugin keys it itself, is an ask of the unit's one task, as a pull request's are: a conversation with several asks of you is one task holding them all. Each item of any other provider is its own task. A user layer's list replaces the one below it.
+- `unit_task.reopen_dropped` (list of strings): The providers, such as slack, whose unit's own task, once you dropped it, comes back to the inbox, marked changed, on a new ask of you there: an item waiting on you that the task did not hold, or one that asked again after you dropped it. An ask the dropped task held stays dropped, and a dropped task of any other provider stays dropped. A user layer's list replaces the one below it.
 - `derived` (table): The tasks the loop derives from items.
 - `derived.title` (template, localized): The title of a derived task that holds the asks of one key of its unit alone, over `.first`, the summary of its oldest ask, and `.more`, how many other asks it holds; the summary alone when it renders empty. A task you merged keeps its title.
 - `chat` (table): The chat on a task.

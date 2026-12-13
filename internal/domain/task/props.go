@@ -103,24 +103,34 @@ type Profile interface {
 }
 
 // Rules are the profile as Reconcile reads it: Profile, whether an open item that does not wait on Me calls for
-// a task, whether the items of a provider's units are asks of their unit's one task, and the title of a
-// derived task.
+// a task, whether one that does is ready, whether the items of a provider's units are asks of their unit's one
+// task and whether that task comes back once dropped, and the title of a derived task.
 type Rules interface {
 	Profile
 	Opens(f ItemFacts) (bool, error)
+	// Ready says that an open item that waits on Me needs no clarifying, such as work Me took on: its task
+	// starts in the ready category rather than the inbox.
+	Ready(f ItemFacts) (bool, error)
 	// UnitTask says that every item of a unit of p that its plugin keys on nothing is an ask of the unit's one task.
 	UnitTask(p unit.ProviderID) bool
+	// ReopensDropped says that a unit of p's own task the user dropped comes back on a new ask of Me.
+	ReopensDropped(p unit.ProviderID) bool
 	// AsksTitle is the title of a derived task whose oldest ask is summarized first, holding more other asks.
 	AsksTitle(first string, more int) (string, error)
 }
 
-// ItemFacts are what Rules.Opens reads of an open item that does not wait on Me, on the unit Reconcile runs on.
+// ItemFacts are what Rules.Opens reads of an open item that does not wait on Me, and Rules.Ready of one that
+// does, on the unit Reconcile runs on.
 type ItemFacts struct {
 	UnitProvider unit.ProviderID
 	// UnitFollowed is UnitFacts.Cares.
 	UnitFollowed bool
-	// Waits says that the item waits on someone, never Me.
+	// Kind is the item's kind, such as todo.
+	Kind items.Kind
+	// Waits says that the item waits on someone other than Me.
 	Waits bool
+	// SelfAssigned says that Me is an assignee who took the item on (items.SelfAssigned).
+	SelfAssigned bool
 	// UnitKey says that the item's task key names the unit, as a plugin keys the unit's own task.
 	UnitKey       bool
 	RequestedByMe bool

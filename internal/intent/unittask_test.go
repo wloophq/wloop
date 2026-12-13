@@ -3,6 +3,7 @@ package intent
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
@@ -58,5 +59,29 @@ func TestADerivedTitleThatCannotRenderIsAProblem(t *testing.T) {
 	_, problems := loadTasksWith(t, defaultTasks(t), "[derived]\ntitle = '{{.asks}}'\n")
 	if !strings.Contains(problems, "derived.title") {
 		t.Fatalf("problems %q", problems)
+	}
+}
+
+func TestTheBundledProfileBringsBackADroppedSlackConversationOnANewAsk(t *testing.T) {
+	t.Parallel()
+	d := bundledOpens(t, "")
+	asks := asksOfMe(opensDM, "s1")
+	cs, err := task.Reconcile(followed(opensDM), asks, opensMe, nil, d, opensNow)
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("%+v %v", cs, err)
+	}
+	dropped := cs[0].Task
+	dropped.State, dropped.Category, dropped.OpenChanged = "trash", task.CategoryDropped, opensNow.Add(time.Minute)
+	if cs, err := task.Reconcile(followed(opensDM), asks, opensMe, []task.Task{dropped}, d, opensNow.Add(time.Hour)); err != nil || len(cs) != 0 {
+		t.Fatalf("the ask I dismissed, extracted again: %+v %v", cs, err)
+	}
+	cs, err = task.Reconcile(followed(opensDM), asksOfMe(opensDM, "s1", "s2"), opensMe, []task.Task{dropped}, d, opensNow.Add(time.Hour))
+	if err != nil || len(cs) != 1 || cs[0].Task.Category != task.CategoryInbox || !cs[0].Task.Changed {
+		t.Fatalf("a new ask in the conversation I dismissed: %+v %v", cs, err)
+	}
+	kept := bundledOpens(t, "[unit_task]\nreopen_dropped = []\n")
+	cs, err = task.Reconcile(followed(opensDM), asksOfMe(opensDM, "s1", "s2"), opensMe, []task.Task{dropped}, kept, opensNow.Add(time.Hour))
+	if err != nil || len(cs) != 1 || cs[0].Task.Category != task.CategoryDropped {
+		t.Fatalf("a profile that keeps it dropped: %+v %v", cs, err)
 	}
 }
