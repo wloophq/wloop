@@ -4,8 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wloophq/wloop/internal/core/tasks/taskstest"
 	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
+	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
 // bundled are the bundled profile's states, in its order.
@@ -57,10 +59,21 @@ func (bundledStates) PropOf(r task.Role) (string, []string) {
 	return "", nil
 }
 
-// Opens is the bundled opens.expr.
-func (bundledStates) Opens(f task.ItemFacts) (bool, error) {
-	return f.UnitProvider != "slack" && (f.Held && f.Waits && !f.UnitKey ||
-		(f.Waits || f.UnitKey) && (f.RequestedByMe || f.AssignedToMe || f.UnitFollowed)), nil
+// The bundled rules, as taskstest.BundledStates restates them, which the intent package checks against the bundled
+// tasks.toml.
+
+func (bundledStates) Opens(f task.ItemFacts) (bool, error) { return taskstest.BundledStates.Opens(f) }
+
+func (bundledStates) Ready(f task.ItemFacts) (bool, error) { return taskstest.BundledStates.Ready(f) }
+
+func (bundledStates) UnitTask(p unit.ProviderID) bool { return taskstest.BundledStates.UnitTask(p) }
+
+func (bundledStates) ReopensDropped(p unit.ProviderID) bool {
+	return taskstest.BundledStates.ReopensDropped(p)
+}
+
+func (bundledStates) AsksTitle(first string, more int) string {
+	return taskstest.BundledStates.AsksTitle(first, more)
 }
 
 func must[T any](t *testing.T, v T, err error) T {

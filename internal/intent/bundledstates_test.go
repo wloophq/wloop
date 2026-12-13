@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/wloophq/wloop/internal/core/tasks/taskstest"
+	"github.com/wloophq/wloop/internal/domain/items"
 	"github.com/wloophq/wloop/internal/domain/task"
 	dunit "github.com/wloophq/wloop/internal/domain/unit"
 )
@@ -32,6 +33,26 @@ func TestBundledStatesMatchTheBundledProfile(t *testing.T) {
 		if err != nil || perr != nil || got != want {
 			t.Errorf("opens %+v: the fake %v (%v), the profile %v (%v)", f, got, err, want, perr)
 		}
+		got, err = fake.Ready(f)
+		want, perr = d.Ready(f)
+		if err != nil || perr != nil || got != want {
+			t.Errorf("ready %+v: the fake %v (%v), the profile %v (%v)", f, got, err, want, perr)
+		}
+	}
+	for _, p := range []dunit.ProviderID{dunit.GitHub, "slack", dunit.Task} {
+		if fake.UnitTask(p) != d.UnitTask(p) {
+			t.Errorf("unit_task of %s: the fake %v, the profile %v", p, fake.UnitTask(p), d.UnitTask(p))
+		}
+		if fake.ReopensDropped(p) != d.ReopensDropped(p) {
+			t.Errorf("unit_task.reopen_dropped of %s: the fake %v, the profile %v", p, fake.ReopensDropped(p), d.ReopensDropped(p))
+		}
+	}
+	for _, more := range []int{0, 1, 3} {
+		got := fake.AsksTitle("answer it", more)
+		want, err := d.RenderAsksTitle("answer it", more)
+		if err != nil || got != want {
+			t.Errorf("the title over %d more: the fake %q, the profile %q (%v)", more, got, want, err)
+		}
 	}
 	for _, c := range task.Categories {
 		if got, want := fake.FirstOf(c), d.FirstOf(c); got != want {
@@ -56,14 +77,17 @@ func TestBundledStatesMatchTheBundledProfile(t *testing.T) {
 	}
 }
 
-// everyItemFacts are the item facts of every provider the rule may name, in every combination of their flags.
+// everyItemFacts are the item facts of every provider and kind the rules may name, in every combination of their
+// flags.
 func everyItemFacts() []task.ItemFacts {
 	var out []task.ItemFacts
 	for _, p := range []dunit.ProviderID{dunit.GitHub, "slack", dunit.Task} {
-		for bits := range 1 << 6 {
-			on := func(i int) bool { return bits&(1<<i) != 0 }
-			out = append(out, task.ItemFacts{UnitProvider: p, UnitFollowed: on(0), Waits: on(1), UnitKey: on(2), RequestedByMe: on(3),
-				AssignedToMe: on(4), Held: on(5)})
+		for _, k := range []items.Kind{items.Request, items.Question, items.Decision, items.Todo} {
+			for bits := range 1 << 7 {
+				on := func(i int) bool { return bits&(1<<i) != 0 }
+				out = append(out, task.ItemFacts{UnitProvider: p, UnitFollowed: on(0), Kind: k, Waits: on(1), SelfAssigned: on(6), UnitKey: on(2),
+					RequestedByMe: on(3), AssignedToMe: on(4), Held: on(5)})
+			}
 		}
 	}
 	return out

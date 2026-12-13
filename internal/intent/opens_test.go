@@ -106,3 +106,48 @@ func TestAnOpensExprThatDoesNotCompileIsAProblem(t *testing.T) {
 		t.Fatalf("problems %q", problems)
 	}
 }
+
+func TestTheBundledProfileOpensReadyWhatIAcceptedInSlack(t *testing.T) {
+	t.Parallel()
+	d := bundledOpens(t, "")
+	ask := requested(opensDM, "s1", "slack:U000ANA", "slack:U000ME")
+	took := ask
+	took.Kind, took.Basis, took.Assignees = items.Todo, items.SelfAssigned, []items.Person{{Key: "slack:U000ME"}}
+	for name, c := range map[string]struct {
+		it   items.Item
+		u    dunit.Unit
+		want task.Category
+	}{
+		"an ask of me":                  {it: ask, u: opensDM, want: task.CategoryInbox},
+		"an ask I accepted":             {it: took, u: opensDM, want: task.CategoryReady},
+		"a pull request's step of me":   {it: withUnit(took, opensPR), u: opensPR, want: task.CategoryInbox},
+		"a decision I took on in Slack": {it: withKind(took, items.Decision), u: opensDM, want: task.CategoryInbox},
+	} {
+		cs, err := task.Reconcile(followed(c.u), []items.Item{c.it}, opensMe, nil, d, opensNow)
+		if err != nil || len(cs) != 1 || cs[0].Task.Category != c.want {
+			t.Errorf("%s: %+v %v, want %s", name, cs, err, c.want)
+		}
+	}
+}
+
+func TestAUserProfileDecidesWhichAsksOfMeAreReady(t *testing.T) {
+	t.Parallel()
+	d := bundledOpens(t, "[opens]\nready = 'item.kind == \"question\"'\n")
+	ask := requested(opensPR, "q1", "github:ana", "github:me")
+	ask.Kind = items.Question
+	cs, err := task.Reconcile(followed(opensPR), []items.Item{ask}, opensMe, nil, d, opensNow)
+	if err != nil || len(cs) != 1 || cs[0].Task.Category != task.CategoryReady {
+		t.Fatalf("%+v %v", cs, err)
+	}
+	never := bundledOpens(t, "[opens]\nready = 'false'\n")
+	if ok, err := never.Ready(task.ItemFacts{UnitProvider: "slack", Kind: items.Todo, SelfAssigned: true}); ok || err != nil {
+		t.Fatalf("a profile that keeps every ask in the inbox: %v %v", ok, err)
+	}
+	if _, problems := loadTasksWith(t, defaultTasks(t), "[opens]\nready = 'item.nope'\n"); !strings.Contains(problems, "opens.ready") {
+		t.Fatalf("problems %q", problems)
+	}
+}
+
+func withUnit(it items.Item, u dunit.Unit) items.Item { it.Unit = u; return it }
+
+func withKind(it items.Item, k items.Kind) items.Item { it.Kind = k; return it }

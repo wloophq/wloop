@@ -225,7 +225,7 @@ func (s *Service) owners(ctx context.Context, cur task.Task) (map[task.ItemRef]t
 		if err != nil {
 			return nil, err
 		}
-		for _, it := range its {
+		for _, it := range task.Keyed(u, its, s.d.States) {
 			out[task.ItemRef{Unit: cmp.Or(it.Unit, u), Item: it.ID}] = task.DerivedID(u, cmp.Or(it.TaskKey, it.ID))
 		}
 	}

@@ -98,6 +98,8 @@ type Change struct {
 	Op   ChangeOp
 	Task Task
 	Why  string
+	// Into is the task that took every item Task held, when the change ends Task for it.
+	Into ID
 }
 
 type Verb string
