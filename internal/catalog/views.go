@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -240,6 +241,29 @@ func (l Lens) Eval(ctx context.Context, view string, t task.Task) (bool, error) 
 // Sort orders a view's tasks as the profile sorts it.
 func (l Lens) Sort(ctx context.Context, view string, ts []task.Task) error {
 	return Sort(l.Loaded().Views, view, ts, func(t task.Task) (workflow.Facts, error) { return l.facts(ctx, view, t) })
+}
+
+// SortDecisions is the order, as indexes, of the decisions of a queue drawn as view's rows, the decision i of
+// task ts[i] waiting since since[i]: as the view sorts tasks, each reading its own decision's since as
+// task.decision_since, ties in their order.
+func (l Lens) SortDecisions(ctx context.Context, view string, ts []task.Task, since []time.Time) ([]int, error) {
+	order := make([]int, len(ts))
+	for i := range order {
+		order[i] = i
+	}
+	err := SortBy(l.Loaded().Views, view, order, func(i int) (workflow.Facts, error) {
+		f, err := l.facts(ctx, view, ts[i])
+		if err != nil {
+			return nil, err
+		}
+		f = maps.Clone(f)
+		if f == nil {
+			f = workflow.Facts{}
+		}
+		f["task.decision_since"] = since[i]
+		return f, nil
+	})
+	return order, err
 }
 
 // held is l.Held, else what t's facts say of its open gates, its decisions and its running turns.

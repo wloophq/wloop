@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"slices"
+	"time"
 
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/domain/decision"
@@ -44,7 +45,8 @@ type Action struct {
 	Kind, ID string
 }
 
-// Queue is kind k's items over the tasks of its view that keep takes (every one when nil), in the view's order.
+// Queue is kind k's items over the tasks of its view that keep takes (every one when nil), in the view's order,
+// each item's own decision standing for its task's oldest when Lists is a DecisionOrder.
 func (s Service) Queue(ctx context.Context, k decision.Kind, keep coretasks.Keep) (Queue, error) {
 	kw := s.Words.Kind(k)
 	sets, err := s.Lists.Sets(ctx, []task.View{kw.View}, keep)
@@ -53,6 +55,9 @@ func (s Service) Queue(ctx context.Context, k decision.Kind, keep coretasks.Keep
 	}
 	q := Queue{Kind: k, View: kw.View, Title: kw.Queue, Empty: kw.Empty}
 	if q.Items, err = s.items(ctx, k, sets[kw.View]); err != nil {
+		return Queue{}, err
+	}
+	if q.Items, err = s.ordered(ctx, kw.View, q.Items); err != nil {
 		return Queue{}, err
 	}
 	if p, ok := onePlugin(q.Items); ok {
@@ -103,6 +108,28 @@ func (s Service) items(ctx context.Context, k decision.Kind, ts []task.Task) ([]
 		return out, nil
 	}
 	return s.Serves.Servable(ctx, out)
+}
+
+// ordered are items as Lists, when a DecisionOrder, orders them in view; as they are otherwise.
+func (s Service) ordered(ctx context.Context, view task.View, items []Item) ([]Item, error) {
+	o, ok := s.Lists.(DecisionOrder)
+	if !ok || len(items) < 2 {
+		return items, nil
+	}
+	ts := make([]task.Task, len(items))
+	since := make([]time.Time, len(items))
+	for i, it := range items {
+		ts[i], since[i] = it.Task, it.Found.Since
+	}
+	order, err := o.SortDecisions(ctx, view, ts, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Item, len(order))
+	for i, j := range order {
+		out[i] = items[j]
+	}
+	return out, nil
 }
 
 func (s Service) item(kw KindWords, e task.Task, f decision.Found) Item {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/wloophq/wloop/internal/domain/task"
 )
@@ -32,6 +33,23 @@ func (s *Service) Sets(ctx context.Context, views []task.View, keep Keep) (map[t
 	}
 	ctx = WithPass(ctx, n.pass)
 	return s.sets(ctx, specs, "", n.pass.Tasks, keptOnce(ctx, keep), true)
+}
+
+// DecisionSort is the order, as indexes, of a decision queue's items drawn as the rows of view: as the profile
+// sorts the view's tasks, item i of task ts[i] reading since[i], when its decision waits, as the task's decision
+// since.
+type DecisionSort func(ctx context.Context, view string, ts []task.Task, since []time.Time) ([]int, error)
+
+// SortDecisions orders a decision queue's items as Deps.DecisionSort does; their own order without one.
+func (s *Service) SortDecisions(ctx context.Context, view task.View, ts []task.Task, since []time.Time) ([]int, error) {
+	if s.d.DecisionSort == nil {
+		order := make([]int, len(ts))
+		for i := range order {
+			order[i] = i
+		}
+		return order, nil
+	}
+	return s.d.DecisionSort(ctx, string(view), ts, since)
 }
 
 // sets are the tasks of each of specs over all in area that keeps takes, in each view's order when sorted.

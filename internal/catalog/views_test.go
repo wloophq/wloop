@@ -368,3 +368,27 @@ func TestAnOverdueTaskShowsAFlag(t *testing.T) {
 		t.Errorf("a task on time shows %v", got[spec.ID])
 	}
 }
+
+func TestADecisionQueueOrdersByEachItemsOwnDecision(t *testing.T) {
+	l := bundled(t)
+	day := 24 * time.Hour
+	facts := map[task.ID]workflow.Facts{
+		"x": {"task.decisions": []string{"answer", "send-draft"}, "task.decision_since": lensNow.Add(-10 * day)},
+		"y": {"task.decisions": []string{"send-draft"}, "task.decision_since": lensNow.Add(-5 * day)},
+		"z": {"task.decisions": []string{"send-draft"}, "task.decision_since": lensNow.Add(-day), "task.prop.due": lensNow.Add(day)},
+	}
+	lens := Lens{Loaded: func() *intentload.Loaded { return l }, Now: func() time.Time { return lensNow },
+		Facts: func(_ context.Context, e task.Task) (workflow.Facts, error) { return facts[e.ID], nil }}
+	ts := []task.Task{{ID: "x"}, {ID: "y"}, {ID: "z"}}
+	since := []time.Time{lensNow.Add(-time.Minute), lensNow.Add(-5 * day), lensNow.Add(-day)}
+	order, err := lens.SortDecisions(context.Background(), "decide-send-draft", ts, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []int{2, 1, 0}) {
+		t.Errorf("order %v, want z (due), then y's 5-day-old draft, then x's 1-minute-old one", order)
+	}
+	if facts["x"]["task.decision_since"] != lensNow.Add(-10*day) {
+		t.Error("the sort wrote the task's facts")
+	}
+}

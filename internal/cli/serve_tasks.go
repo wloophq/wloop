@@ -36,7 +36,7 @@ func (e *Env) newTasks(db *sqlite.DB, cfg config.Config, its coretasks.Items) *c
 			Disabled: off, States: profileStates{e},
 			Authority: catalog.Authority(e.loadedIntents), Gates: serviceTaskGates{e, db}, Ending: taskEnding{e},
 			Wakes: db.Wakes(), Baseline: catalog.Baseline(e.loadedIntents, e.factsOfTask),
-			Views: lensViews(e.loadedIntents), ViewEval: e.lens().Eval, ViewSort: e.lens().Sort,
+			Views: lensViews(e.loadedIntents), ViewEval: e.lens().Eval, ViewSort: e.lens().Sort, DecisionSort: e.lens().SortDecisions,
 			Activity: func(ctx context.Context, id task.ID) error {
 				return e.wakes.Event(ctx, id, wake.OnActivity, "")
 			}, Survives: catalog.Survives(e.loadedIntents, e.factsOfTask), GateText: verbGateText(e.loadedIntents), TakenApart: e.pairTakenApart, Changes: e.storeChanges()})
