@@ -71,6 +71,9 @@ func ExtractorPrompt(tmpl string, in extract.Input) (system, prompt string, err 
 	if tmpl == "" {
 		return extract.Prompt(in)
 	}
+	if err := extract.CheckSplit(tmpl); err != nil {
+		return "", "", err
+	}
 	if !strings.Contains(tmpl, "{{LEDGER}}") {
 		tmpl += pendingRefs
 	}

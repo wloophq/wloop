@@ -42,6 +42,24 @@ func SplitTemplate(t string) (system, message string) {
 	return strings.TrimSpace(before), strings.TrimSpace(after)
 }
 
+// callPlaceholders are the placeholders each call fills differently, which only the message may hold: in the
+// system part they would break the agent's prompt cache and put a conversation's text on its command line.
+var callPlaceholders = []string{"{{NOW}}", "{{LEDGER}}", "{{CITED}}", "{{VOCABULARY}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
+
+// CheckSplit refuses a template that holds SystemEnd more than once, or a placeholder of one call's text above it.
+func CheckSplit(t string) error {
+	if n := strings.Count(t, SystemEnd); n > 1 {
+		return fmt.Errorf("extract: %s holds %s %d times, want at most once", PromptFile, SystemEnd, n)
+	}
+	system, _ := SplitTemplate(t)
+	for _, p := range callPlaceholders {
+		if strings.Contains(system, p) {
+			return fmt.Errorf("extract: %s holds %s above %s, where only what every call shares goes", PromptFile, p, SystemEnd)
+		}
+	}
+	return nil
+}
+
 //go:embed schema.json
 var answerSchemaJSON string
 
@@ -65,6 +83,9 @@ type Prompts struct {
 func NewPrompts(template, briefSchema, cited string) (*Prompts, error) {
 	if strings.Count(cited, citedItems) != 1 {
 		return nil, fmt.Errorf("extract: %s must hold %s once", CitedFile, citedItems)
+	}
+	if err := CheckSplit(template); err != nil {
+		return nil, err
 	}
 	out, s, err := compose(answerSchemaJSON, briefSchema)
 	if err != nil {

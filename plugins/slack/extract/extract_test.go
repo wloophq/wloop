@@ -498,3 +498,20 @@ func BenchmarkExtractAndOps(b *testing.B) {
 		}
 	}
 }
+
+func TestATemplateThatPutsACallsTextInTheSystemPartIsRefused(t *testing.T) {
+	for _, p := range messagePlaceholders {
+		tmpl := "rules " + p + "\n" + SystemEnd + "\n{{CONVERSATION}}"
+		if _, err := NewPrompts(tmpl, briefSchema, citedBlock); err == nil || !strings.Contains(err.Error(), p) {
+			t.Errorf("%s above the split: err = %v", p, err)
+		}
+	}
+	if _, err := NewPrompts("rules\n"+SystemEnd+"\nmore\n"+SystemEnd+"\n{{CONVERSATION}}", briefSchema, citedBlock); err == nil {
+		t.Error("a template with two splits was loaded")
+	}
+	for _, ok := range []string{"rules {{VIEWER_NAME}}\n" + SystemEnd + "\n{{NOW}} {{CONVERSATION}}", "rules {{NOW}} {{CONVERSATION}}"} {
+		if _, err := NewPrompts(ok, briefSchema, citedBlock); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+}

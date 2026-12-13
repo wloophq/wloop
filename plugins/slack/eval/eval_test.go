@@ -415,6 +415,15 @@ func TestExtractorPromptMatchesShipped(t *testing.T) {
 	if !strings.Contains(bare, "## Schema notes") {
 		t.Errorf("a template without a ledger gets no schema notes")
 	}
+	if _, _, err := ExtractorPrompt("{{CONVERSATION}}\n"+extract.SystemEnd+"\n{{NOW}}", inputOf(t, o, set.Fixtures[0])); err == nil {
+		t.Error("a template with the conversation above its split was filled")
+	}
+	if err := CheckTemplate(strings.Replace(tmpl, "{{NOW}}", "", 1) + "\n{{NOW}}"); err != nil {
+		t.Errorf("the shipped template with now moved down: %v", err)
+	}
+	if err := CheckTemplate(strings.Replace(tmpl, extract.SystemEnd, "", 1) + "\n" + extract.SystemEnd); err == nil {
+		t.Error("a candidate with every call's text above its split was kept")
+	}
 }
 
 var (

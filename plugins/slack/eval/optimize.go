@@ -21,9 +21,10 @@ var optimizeTemplate string
 // OptimizeCallUSD caps the optimizer's call.
 const OptimizeCallUSD = 5.0
 
-// Placeholders are the extractor template's, and the split of its system part, each exactly once.
-var Placeholders = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{NOW}}", "{{LANGUAGE}}", "{{LEDGER}}", "{{CITED}}", "{{VOCABULARY}}",
-	"{{CONTEXTS}}", "{{CONVERSATION}}", extract.SystemEnd}
+// Placeholders are the extractor template's, and the split of its system part, each exactly once, in the order
+// the split asks: what every call shares, the split, then each call's own.
+var Placeholders = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{LANGUAGE}}", extract.SystemEnd, "{{NOW}}", "{{LEDGER}}", "{{CITED}}",
+	"{{VOCABULARY}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
 
 const optimizeSchema = `{"type": "object", "additionalProperties": false, "required": ["prompt", "changelog"],
  "properties": {"prompt": {"type": "string"}, "changelog": {"type": "array", "items": {"type": "string"}}}}`
@@ -47,8 +48,8 @@ type devReport struct {
 	ReferenceErrors []string    `json:"reference_errors"`
 }
 
-// CheckTemplate refuses a template over the word cap or that drops or
-// repeats a placeholder.
+// CheckTemplate refuses a template over the word cap, that drops or
+// repeats a placeholder, or that extract.CheckSplit refuses.
 func CheckTemplate(t string) error {
 	if n := len(strings.Fields(t)); n > extract.MaxPromptWords {
 		return fmt.Errorf("the candidate has %d words, over %d", n, extract.MaxPromptWords)
@@ -58,7 +59,7 @@ func CheckTemplate(t string) error {
 			return fmt.Errorf("the candidate has %s %d times, want once", p, n)
 		}
 	}
-	return nil
+	return extract.CheckSplit(t)
 }
 
 // Optimize asks for a better template from the label's dev judgments alone
