@@ -355,8 +355,8 @@ func (s *taskSet) move(units []unit.Unit) {
 }
 
 // apply takes a page: false when it is a delta the set cannot take, from
-// another epoch, before any full page, or ordering a task the set holds
-// nowhere. An older delta is ignored. A delta's order is the view's whole
+// another epoch, before any full page, with no order (a daemon older than
+// it), or ordering a task the set holds nowhere. An older delta is ignored. A delta's order is the view's whole
 // order: the set keeps the tasks it names, in its order.
 func (s *taskSet) apply(p api.TasksPage) bool {
 	switch {
@@ -369,6 +369,8 @@ func (s *taskSet) apply(p api.TasksPage) bool {
 		return false
 	case p.Rev < s.since.Rev:
 		return true
+	case p.Order == nil:
+		return false
 	default:
 		byID := make(map[string]api.TaskView, len(p.Order))
 		for _, e := range p.Tasks {

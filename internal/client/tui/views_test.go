@@ -779,6 +779,29 @@ func TestATaskSetPlacesItsTasksByTheDaemonsOrder(t *testing.T) {
 	}
 }
 
+// TestATaskSetReadsWholeAPageSinceWithNoOrder checks that a page since a position from a daemon older than the
+// order, which names what left in removed and no order, makes the set read its view whole instead of emptying it.
+func TestATaskSetReadsWholeAPageSinceWithNoOrder(t *testing.T) {
+	s := &taskSet{}
+	s.apply(api.TasksPage{Epoch: "g1", Rev: 1, Full: true, Tasks: []api.TaskView{task("a", "A", "inbox"), task("b", "B", "inbox")}})
+	var p api.TasksPage
+	if err := json.Unmarshal([]byte(`{"epoch":"g1","rev":2,"full":false,"tasks":[],"removed":["b"]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if s.apply(p) {
+		t.Fatalf("a page since with no order was taken, leaving %d tasks", len(s.list()))
+	}
+	if len(s.list()) != 2 || s.since.Rev != 1 {
+		t.Errorf("the refused page changed the set: %d tasks at rev %d", len(s.list()), s.since.Rev)
+	}
+	if err := json.Unmarshal([]byte(`{"epoch":"g1","rev":3,"full":false,"tasks":[],"order":[]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if !s.apply(p) || len(s.list()) != 0 {
+		t.Errorf("an empty order is an empty view: %d tasks", len(s.list()))
+	}
+}
+
 func (f *fakeDaemon) asks() []taskAsk {
 	f.mu.Lock()
 	defer f.mu.Unlock()
