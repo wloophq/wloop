@@ -403,6 +403,33 @@ func TestUnfitAnswers(t *testing.T) {
 	}
 }
 
+func TestADeadlineIsADateOrAnInstant(t *testing.T) {
+	in := loadInput(t)
+	good := string(answer(t, "answer.json"))
+	deadline := `"options": [], "deadline": "", "mode": "session"`
+	for value, fits := range map[string]bool{
+		"":                          true,
+		"2023-11-17":                true,
+		"2023-11-17T16:00:00-03:00": true,
+		"2023-11-17T19:00:00Z":      true,
+		"Friday 11/17":              false,
+		"2023-11-17 16:00":          false,
+		"2023-11-17T16:00-03:00":    false,
+		"11/17, due in two days":    false,
+	} {
+		body := strings.Replace(good, deadline, `"options": [], "deadline": "`+value+`", "mode": "session"`, 1)
+		r, _, err := Extract(context.Background(), &scripted{answers: [][]byte{[]byte(body)}}, host.Ask{}, in)
+		switch {
+		case fits && err != nil:
+			t.Errorf("%q: %v", value, err)
+		case fits && r.Items[2].Deadline != value:
+			t.Errorf("%q: the item's deadline is %q", value, r.Items[2].Deadline)
+		case !fits && !errors.Is(err, host.ErrUnfit):
+			t.Errorf("%q: err = %v, want ErrUnfit", value, err)
+		}
+	}
+}
+
 func TestAskErrorPassesThrough(t *testing.T) {
 	_, _, err := Extract(context.Background(), &scripted{}, host.Ask{}, loadInput(t))
 	if err == nil || errors.Is(err, host.ErrUnfit) {

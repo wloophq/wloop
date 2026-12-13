@@ -279,7 +279,8 @@
      },
      "deadline": {
       "type": "string",
-      "maxLength": 80
+      "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2}))?)?$",
+      "description": "YYYY-MM-DD, or an RFC 3339 instant with seconds and offset when a time is given; empty when none."
      },
      "mode": {
       "type": "string",

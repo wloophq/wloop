@@ -104,10 +104,11 @@ func ownFact(name string) bool {
 }
 
 // Paged says whether view id of def can be paged since a position: it reads only a task's own facts, and not
-// the time, so a write of the task is all that moves it in or out.
+// the time, so a write of the task is all that moves it in or out, and it has no sort, since a client merges a
+// page into the order it holds.
 func Paged(def intentload.ViewsDef, id string) bool {
 	v, _ := def.View(id)
-	return OwnFacts(def, id) && (v.When == nil || !expr.ReadsNow(v.When))
+	return OwnFacts(def, id) && len(v.Sort) == 0 && (v.When == nil || !expr.ReadsNow(v.When))
 }
 
 // Sort orders ts, stably, by the facts view id of def sorts by, each task's facts as facts reads them; a
@@ -117,7 +118,7 @@ func Sort(def intentload.ViewsDef, id string, ts []task.Task, facts func(task.Ta
 }
 
 // SortBy orders items, stably, by the facts view id of def sorts by, each item's facts as facts reads them; a
-// view with no sort keeps their order.
+// view with no sort keeps their order. An unset instant sorts after every set one, in either direction.
 func SortBy[T any](def intentload.ViewsDef, id string, items []T, facts func(T) (workflow.Facts, error)) error {
 	v, ok := def.View(id)
 	if !ok || len(v.Sort) == 0 {
@@ -137,7 +138,14 @@ func SortBy[T any](def intentload.ViewsDef, id string, items []T, facts func(T) 
 	}
 	slices.SortStableFunc(fs, func(a, b faced) int {
 		for _, k := range v.Sort {
-			c := compareFact(a.facts[k.Fact], b.facts[k.Fact])
+			x, y := a.facts[k.Fact], b.facts[k.Fact]
+			if ux, uy := unsetTime(x, y), unsetTime(y, x); ux != uy {
+				if ux {
+					return 1
+				}
+				return -1
+			}
+			c := compareFact(x, y)
 			if k.Desc {
 				c = -c
 			}
@@ -151,6 +159,15 @@ func SortBy[T any](def intentload.ViewsDef, id string, items []T, facts func(T) 
 		items[i] = f.item
 	}
 	return nil
+}
+
+// unsetTime says whether v is an unset instant: the zero time, or a missing value beside an instant.
+func unsetTime(v, other any) bool {
+	if t, ok := v.(time.Time); ok {
+		return t.IsZero()
+	}
+	_, instant := other.(time.Time)
+	return v == nil && instant
 }
 
 // compareFact orders two values of one fact: false before true, then by number, text, time or duration; a

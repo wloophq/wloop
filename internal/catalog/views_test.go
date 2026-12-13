@@ -148,6 +148,9 @@ func TestOnlyAViewOverATasksOwnFieldsIsPaged(t *testing.T) {
 	if want := []string{"inbox", "focus", "projects", "someday"}; !slices.Equal(paged, want) {
 		t.Errorf("paged views %v, want %v", paged, want)
 	}
+	if sorted := userViews(t, "[views.dated]\nlabel = \"Dated\"\nsummary = \"s\"\nwhen = \"task.category == 'inbox'\"\nsort = \"task.prop.due\"\n"); !OwnFacts(sorted.Views, "dated") || Paged(sorted.Views, "dated") {
+		t.Error("a sorted view is paged, though a page since a position keeps the order the client holds")
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, intentload.ViewsFile), []byte("[views.overdue]\nlabel = \"Overdue\"\nsummary = \"s\"\nwhen = \"task.prop.due > timestamp(0) && task.prop.due < now\"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -271,5 +274,94 @@ func TestAViewListsOpenTasksAloneUnlessItAsksForClosedOnes(t *testing.T) {
 		if in, err := unwired.Eval(ctx, "every", c.e); err != nil || in != c.want {
 			t.Errorf("with no Held, every holds %s: %v (%v), want %v", c.e.ID, in, err, c.want)
 		}
+	}
+}
+
+// userViews is the bundled profile with a user layer whose views.toml is src.
+func userViews(t *testing.T, src string) *intentload.Loaded {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, intentload.ViewsFile), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := turn.Base()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, problems := intentload.Load(append(profile.BundledChain(), profile.Layer{Name: "user", Source: dir, Dir: dir}), turn.BundledFS(), base, turn.CheckTemplate)
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	return l
+}
+
+// dated are tasks a, b and c, due in two days, undated and due tomorrow, by id with their facts.
+var dated = map[task.ID]workflow.Facts{
+	"a": {"task.prop.due": lensNow.Add(48 * time.Hour)},
+	"b": {},
+	"c": {"task.prop.due": lensNow.Add(24 * time.Hour)},
+}
+
+func sortedIDs(t *testing.T, l *intentload.Loaded, view string, facts map[task.ID]workflow.Facts) []task.ID {
+	t.Helper()
+	ts := []task.Task{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	if err := Sort(l.Views, view, ts, func(e task.Task) (workflow.Facts, error) { return facts[e.ID], nil }); err != nil {
+		t.Fatal(err)
+	}
+	out := make([]task.ID, len(ts))
+	for i, e := range ts {
+		out[i] = e.ID
+	}
+	return out
+}
+
+func TestASortByADateListsTheUndatedLastEitherWay(t *testing.T) {
+	l := userViews(t, `[views.soonest]
+label = "Soonest"
+summary = "s"
+when = "true"
+sort = "task.prop.due"
+
+[views.latest]
+label = "Latest"
+summary = "s"
+when = "true"
+sort = "-task.prop.due"
+`)
+	if got := sortedIDs(t, l, "soonest", dated); !slices.Equal(got, []task.ID{"c", "a", "b"}) {
+		t.Errorf("soonest first %v, want c, a, then the undated b", got)
+	}
+	if got := sortedIDs(t, l, "latest", dated); !slices.Equal(got, []task.ID{"a", "c", "b"}) {
+		t.Errorf("latest first %v, want a, c, then the undated b", got)
+	}
+	zero := map[task.ID]workflow.Facts{"a": dated["a"], "b": {"task.prop.due": time.Time{}}, "c": dated["c"]}
+	if got := sortedIDs(t, l, "soonest", zero); !slices.Equal(got, []task.ID{"c", "a", "b"}) {
+		t.Errorf("a zero date %v, want it last as an unset one", got)
+	}
+}
+
+func TestTheViewsOfYourWorkListTheSoonestDueFirst(t *testing.T) {
+	l := bundled(t)
+	for _, v := range []string{"needs-you", "next", "fits-now", "decide-answer", "decide-send-draft", "decide-act"} {
+		if got := sortedIDs(t, l, v, dated); !slices.Equal(got, []task.ID{"c", "a", "b"}) {
+			t.Errorf("%s lists %v, want the soonest due first and the undated last", v, got)
+		}
+	}
+}
+
+func TestAnOverdueTaskShowsAFlag(t *testing.T) {
+	l := bundled(t)
+	got := FactFacets(l.Views.Facets, workflow.Facts{"task.overdue": true})
+	var spec intentload.FacetDef
+	for _, d := range l.Views.Facets {
+		if d.Fact == "task.overdue" {
+			spec = d
+		}
+	}
+	if spec.ID == "" || !slices.Equal(got[spec.ID], []string{"yes"}) || spec.Show.Part != "flag" || !slices.Contains(spec.Show.Only, "yes") || spec.Values["yes"] == "" {
+		t.Errorf("overdue facet %+v, values %v; want its yes shown as a labeled flag", spec, got)
+	}
+	if got := FactFacets(l.Views.Facets, workflow.Facts{"task.overdue": false}); len(got[spec.ID]) != 0 {
+		t.Errorf("a task on time shows %v", got[spec.ID])
 	}
 }

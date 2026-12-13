@@ -352,7 +352,7 @@ Every key a profile file or `config.toml` may set, with its kind, its values and
 - `views.<name>.over` (one of `tasks`, `gates`, default `tasks`): What the view lists: tasks, or gates.
 - `views.<name>.when` (predicate): Which tasks or gates the view lists, over their facts: a task's, its properties' (task.prop.*), or a gate's. A view with none lists nothing: a place in the clients' list of views that a client draws itself, such as the review.
 - `views.<name>.group` (string): The fact the view groups by, such as task.owed_by.
-- `views.<name>.sort` (string): The facts the view sorts by, comma-separated; a leading - sorts one descending. A view's tasks start oldest first, a parent's children in their sibling order.
+- `views.<name>.sort` (string): The facts the view sorts by, comma-separated; a leading - sorts one descending, and a task whose instant is unset sorts after those with one, either way. A view's tasks start oldest first, a parent's children in their sibling order.
 - `views.<name>.key` (string): The key that jumps to the view: `g`, a space and a key that no core key uses, such as `g i`. Its help is the view's label, and its help line the view's summary.
 - `views.<name>.closed` (bool, default `false`): The view lists closed tasks too, those of a done or dropped category. Without it the view lists the open tasks and the closed ones the loop still holds (an open gate or a failed delivery waits on the user over it, or an agent's turn runs on it), and reads no fact of any other closed task: its `when` never sees one.
 - `views.<name>.hide_disabled` (bool, default `false`): The view hides the tasks whose units are all of a disabled plugin, and the gates on a disabled plugin's units.
@@ -1196,7 +1196,7 @@ The fields each notice reads besides `Name` and `Command`:
 ## Decision kinds (`decisions.toml`)
 
 - `open` (string, localized): What a queue's button that opens a unit at its source says; only the default layer's file sets it.
-- `order` (list of `answer`, `approve-plan`, `send-draft`, `review-step`, `last-step`, `pick-someone`, `act`): The order of the decision kinds in the queue of every kind, each once; a kind it leaves out comes after the listed ones. Under sort "kind", items of one kind follow, oldest decision first. Only the default layer's file sets it.
+- `order` (list of `answer`, `approve-plan`, `send-draft`, `review-step`, `last-step`, `pick-someone`, `act`): The order of the decision kinds in the queue of every kind, each once; a kind it leaves out comes after the listed ones. Under sort "kind", items of one kind follow, in the order of the kind's view. Only the default layer's file sets it.
   - `answer`: An agent's question or a post waits for the user's answer.
   - `approve-plan`: An agent's plan waits for the user's approval.
   - `send-draft`: A draft waits for the user to send, edit or drop it.
@@ -1205,7 +1205,7 @@ The fields each notice reads besides `Name` and `Command`:
   - `pick-someone`: A unit waits for the user to pick who takes it next, such as a reviewer.
   - `act`: A proposal or a trust request waits for the user to act on it.
 - `sort` (one of `kind`, `newest`, default `kind`): How the queue of every kind lists its items. Only the default layer's file sets it.
-  - `kind`: By kind, in order; within a kind, oldest decision first.
+  - `kind`: By kind, in order; within a kind, its tasks in the order of the kind's view, a task's oldest decision first.
   - `newest`: Every item, newest decision first, whatever its kind.
 - `queue_all` (string, localized): The title of the queue of every kind; only the default layer's file sets it.
 - `empty_all` (string, localized): What the queue of every kind says when it holds nothing; only the default layer's file sets it.

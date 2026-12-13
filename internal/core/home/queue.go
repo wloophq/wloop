@@ -44,7 +44,7 @@ type Action struct {
 	Kind, ID string
 }
 
-// Queue is kind k's items over the tasks of its view that keep takes (every one when nil).
+// Queue is kind k's items over the tasks of its view that keep takes (every one when nil), in the view's order.
 func (s Service) Queue(ctx context.Context, k decision.Kind, keep coretasks.Keep) (Queue, error) {
 	kw := s.Words.Kind(k)
 	sets, err := s.Lists.Sets(ctx, []task.View{kw.View}, keep)
@@ -55,7 +55,6 @@ func (s Service) Queue(ctx context.Context, k decision.Kind, keep coretasks.Keep
 	if q.Items, err = s.items(ctx, k, sets[kw.View]); err != nil {
 		return Queue{}, err
 	}
-	slices.SortStableFunc(q.Items, func(a, b Item) int { return a.Found.Since.Compare(b.Found.Since) })
 	if p, ok := onePlugin(q.Items); ok {
 		pk := s.Words.Plugin(p).Kinds[k]
 		if pk.Queue != "" {
@@ -82,8 +81,8 @@ func (s Service) QueueAll(ctx context.Context, order []decision.Kind, sort decis
 	return out, nil
 }
 
-// items are the items of the decisions of kind k ts wait on that Serves keeps, in ts's order: what a queue lists
-// and its home counter counts.
+// items are the items of the decisions of kind k ts wait on that Serves keeps, in ts's order, a task's oldest
+// decision first: what a queue lists and its home counter counts.
 func (s Service) items(ctx context.Context, k decision.Kind, ts []task.Task) ([]Item, error) {
 	kw := s.Words.Kind(k)
 	var out []Item
@@ -92,6 +91,8 @@ func (s Service) items(ctx context.Context, k decision.Kind, ts []task.Task) ([]
 		if err != nil {
 			return nil, err
 		}
+		found = slices.Clone(found)
+		slices.SortStableFunc(found, func(a, b decision.Found) int { return a.Since.Compare(b.Since) })
 		for _, f := range found {
 			if f.Kind == k {
 				out = append(out, s.item(kw, e, f))

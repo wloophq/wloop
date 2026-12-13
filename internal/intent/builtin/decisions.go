@@ -32,7 +32,7 @@ func DecisionKinds() []Value {
 // DecisionSorts are the ways the queue of every kind lists its items.
 func DecisionSorts() []Value {
 	return []Value{
-		{Name: string(decision.SortKind), Doc: "By kind, in order; within a kind, oldest decision first."},
+		{Name: string(decision.SortKind), Doc: "By kind, in order; within a kind, its tasks in the order of the kind's view, a task's oldest decision first."},
 		{Name: string(decision.SortNewest), Doc: "Every item, newest decision first, whatever its kind."},
 	}
 }
@@ -57,7 +57,7 @@ func pluralText(s Surface, path, doc string) []Key {
 
 var decisionsGrammar = slices.Concat([]Key{
 	{Path: "open", In: SurfaceDecisions, Kind: KindText, Localized: true, Doc: "What a queue's button that opens a unit at its source says; only the default layer's file sets it."},
-	{Path: "order", In: SurfaceDecisions, Kind: KindList, Elem: KindEnum, Values: DecisionKinds, Doc: "The order of the decision kinds in the queue of every kind, each once; a kind it leaves out comes after the listed ones. Under sort \"kind\", items of one kind follow, oldest decision first. Only the default layer's file sets it."},
+	{Path: "order", In: SurfaceDecisions, Kind: KindList, Elem: KindEnum, Values: DecisionKinds, Doc: "The order of the decision kinds in the queue of every kind, each once; a kind it leaves out comes after the listed ones. Under sort \"kind\", items of one kind follow, in the order of the kind's view. Only the default layer's file sets it."},
 	{Path: "sort", In: SurfaceDecisions, Kind: KindEnum, Values: DecisionSorts, Default: string(decision.SortKind), Doc: "How the queue of every kind lists its items. Only the default layer's file sets it."},
 	{Path: "queue_all", In: SurfaceDecisions, Kind: KindText, Localized: true, Doc: "The title of the queue of every kind; only the default layer's file sets it."},
 	{Path: "empty_all", In: SurfaceDecisions, Kind: KindText, Localized: true, Doc: "What the queue of every kind says when it holds nothing; only the default layer's file sets it."},

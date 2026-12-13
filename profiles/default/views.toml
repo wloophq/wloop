@@ -203,6 +203,16 @@ label = "Open gates"
 group = true
 sort  = "text"
 
+# A task open past its due date shows a flag.
+[facets.overdue]
+fact  = "task.overdue"
+label = "Overdue"
+group = true
+show  = { flag = ["yes"] }
+
+[facets.overdue.values]
+yes = "overdue"
+
 [facets.signal]
 fact  = "task.link_signals"
 label = "Signals"
@@ -313,13 +323,15 @@ show_max = 2
 
 # Needs you is drawn as the queue of every decision kind. With no when of
 # its own it lists the tasks of the views decisions.toml's kinds name, so
-# it lists what the queue walks.
+# it lists what the queue walks. The views of your work list the soonest
+# due first, the undated after; Inbox and Focus keep no sort, so they page
+# since a position.
 [views.needs-you]
 label         = "Needs you"
 summary       = "What waits on you, one decision at a time: questions first, then drafts to send, plans, steps and the rest."
 empty         = "Nothing needs you."
 key           = "g q"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 layout        = "queue"
 hide_disabled = true
 section       = "What's on you"
@@ -330,7 +342,7 @@ summary       = "Your tasks whose next step is yours, with nothing waiting on a 
 empty         = "No next action of yours."
 key           = "g x"
 when          = "task.owed_by == 'me' && task.category in ['ready', 'active', 'waiting'] && size(task.decisions) == 0"
-sort          = "-task.sequential_next"
+sort          = "task.prop.due, -task.sequential_next"
 hide_disabled = true
 section       = "What's on you"
 
@@ -358,7 +370,7 @@ summary       = "Your next steps that take half an hour or less."
 empty         = "Nothing of yours fits in half an hour."
 key           = "g n"
 when          = "task.owed_by == 'me' && task.category in ['ready', 'active'] && task.prop.size > duration('0s') && task.prop.size <= duration('30m')"
-sort          = "task.prop.size"
+sort          = "task.prop.due, task.prop.size"
 hide_disabled = true
 section       = "What's on you"
 
@@ -487,7 +499,7 @@ hide_disabled = true
 label         = "Agent questions"
 summary       = "Tasks with a question or a post that waits for your answer."
 when          = "'answer' in task.decisions"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 rail          = false
 hide_disabled = true
 
@@ -495,7 +507,7 @@ hide_disabled = true
 label         = "Plans to approve"
 summary       = "Tasks with a plan that waits for your approval."
 when          = "'approve-plan' in task.decisions"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 rail          = false
 hide_disabled = true
 
@@ -503,7 +515,7 @@ hide_disabled = true
 label         = "Drafts to send"
 summary       = "Tasks with a draft that waits for you to send it."
 when          = "'send-draft' in task.decisions"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 rail          = false
 hide_disabled = true
 
@@ -511,7 +523,7 @@ hide_disabled = true
 label         = "Steps to review"
 summary       = "Tasks with a step that waits for your review."
 when          = "'review-step' in task.decisions"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 rail          = false
 hide_disabled = true
 
@@ -519,7 +531,7 @@ hide_disabled = true
 label         = "Last steps"
 summary       = "Your tasks whose work only waits for its last step at its source."
 when          = "'last-step' in task.decisions && task.owed_by == 'me'"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 rail          = false
 hide_disabled = true
 
@@ -527,7 +539,7 @@ hide_disabled = true
 label         = "Pick someone"
 summary       = "Your tasks that wait for you to pick who takes them next."
 when          = "'pick-someone' in task.decisions && task.owed_by == 'me'"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 rail          = false
 hide_disabled = true
 
@@ -535,7 +547,7 @@ hide_disabled = true
 label         = "To act on"
 summary       = "Tasks with a proposal or a request that waits for you to act."
 when          = "'act' in task.decisions"
-sort          = "task.decision_since"
+sort          = "task.prop.due, task.decision_since"
 rail          = false
 hide_disabled = true
 

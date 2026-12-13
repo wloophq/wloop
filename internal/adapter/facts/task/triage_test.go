@@ -1,6 +1,7 @@
 package facttask_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -47,5 +48,34 @@ func TestTheTriageFactsReadTheAsksThePromiseAndTheExtraction(t *testing.T) {
 	if f["task.ask_age"] != time.Duration(0) || len(f["task.askers"].([]string)) != 0 || len(f["task.asker_names"].([]string)) != 0 || !f["task.promised"].(time.Time).IsZero() ||
 		f["task.extraction_lag"] != time.Duration(0) {
 		t.Errorf("a task with no ask, promise or backlog: %v %v %v %v", f["task.ask_age"], f["task.askers"], f["task.promised"], f["task.extraction_lag"])
+	}
+}
+
+func TestATaskIsOverdueWhileOpenPastItsDueDate(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	for _, c := range []struct {
+		name     string
+		due      time.Time
+		category task.Category
+		want     bool
+	}{
+		{"past", monday.Add(-time.Minute), task.CategoryReady, true},
+		{"now", monday, task.CategoryInbox, true},
+		{"later", monday.Add(time.Hour), task.CategoryReady, false},
+		{"done", monday.Add(-time.Hour), task.CategoryDone, false},
+		{"undated", time.Time{}, task.CategoryReady, false},
+	} {
+		et := task.Task{ID: task.ID("t-" + c.name), Category: c.category, Title: c.name}
+		if !c.due.IsZero() {
+			et.SetProp("due", task.Value{Time: c.due}, task.WriterPlugin, monday)
+		}
+		f, err := e.p.TaskFacts(context.Background(), et)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f["task.overdue"]; got != c.want {
+			t.Errorf("%s: task.overdue %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -353,6 +353,7 @@ func (p *Provider) base(ctx context.Context, e task.Task) (workflow.Facts, error
 		"task.askers":              []string{},
 		"task.asker_names":         []string{},
 		"task.promised":            time.Time{},
+		"task.overdue":             false,
 		"task.extraction_lag":      time.Duration(0),
 		"task.link_owes":           []string{},
 		"task.link_signals":        []string{},
@@ -371,6 +372,10 @@ func (p *Provider) base(ctx context.Context, e task.Task) (workflow.Facts, error
 	if p.d.RoleProp != nil {
 		if name := p.d.RoleProp(task.RolePromise); name != "" {
 			f["task.promised"] = e.Prop(name).Time
+		}
+		if name := p.d.RoleProp(task.RoleDeadline); name != "" {
+			due := e.Prop(name).Time
+			f["task.overdue"] = e.Open() && !due.IsZero() && !due.After(p.d.Clock.Now())
 		}
 	}
 	if p.d.Props != nil {

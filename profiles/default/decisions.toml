@@ -11,8 +11,9 @@ open = "Open at source"
 
 # The queue of every kind: its title, what it says when empty, how it sorts
 # its items and the order of its kinds. With sort = "kind", items of one kind
-# follow, oldest decision first; with sort = "newest", every item is listed
-# newest decision first and order is left aside.
+# follow, their tasks in the order of the kind's view, a task's oldest
+# decision first; with sort = "newest", every item is listed newest decision
+# first and order is left aside.
 queue_all = "Needs you"
 empty_all = "Nothing needs you."
 sort      = "kind"

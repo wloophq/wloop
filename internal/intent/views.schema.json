@@ -660,7 +660,7 @@
             "type": "string"
           },
           "sort": {
-            "description": "The facts the view sorts by, comma-separated; a leading - sorts one descending. A view's tasks start oldest first, a parent's children in their sibling order.",
+            "description": "The facts the view sorts by, comma-separated; a leading - sorts one descending, and a task whose instant is unset sorts after those with one, either way. A view's tasks start oldest first, a parent's children in their sibling order.",
             "type": "string"
           },
           "summary": {
