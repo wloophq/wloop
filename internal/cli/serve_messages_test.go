@@ -21,6 +21,7 @@ import (
 	"github.com/wloophq/wloop/internal/core/gates"
 	coreitems "github.com/wloophq/wloop/internal/core/items"
 	"github.com/wloophq/wloop/internal/core/messages"
+	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/daemon"
 	"github.com/wloophq/wloop/internal/domain/event"
 	"github.com/wloophq/wloop/internal/domain/gate"
@@ -348,6 +349,55 @@ func TestARefusedAcceptKeepsItsProposalOpen(t *testing.T) {
 	}
 	if its, _ := ledger.Items(ctx, u); len(its) != 0 {
 		t.Fatalf("items %+v", its)
+	}
+}
+
+func TestARefusedAcceptWhoseMessageTheReconcileClosedStaysOpen(t *testing.T) {
+	t.Parallel()
+	log := change.NewLog(change.DefaultWindow, t.Logf)
+	db, err := sqlitetest.Open(filepath.Join(t.TempDir(), "store.db"), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	te := newTestEnv(t, &fake.Manager{})
+	d := servedMessages(t, te, db, log)
+	te.Env.consequences = reconcilingFirst{messageConsequences{d.Messages}}
+	ledger := te.Env.itemsLedger(db, te.cfg, t.Logf)
+	ctx := context.Background()
+	u := ghUnit(7)
+	summary := "ship the fix today"
+	op := items.Op{Op: items.OpUpdate, Unit: u, Item: "gone", Anchor: unit.Anchor{Unit: u, Ref: "turn:1"}, Fields: &items.Fields{Summary: &summary}}
+	if err := db.Items().Commit(ctx, coreitems.Commit{Proposals: []coreitems.Proposal{{Unit: u, Item: "gone", Op: op, Provenance: items.Extracted,
+		State: coreitems.ProposalOpen, At: testNow}}}); err != nil {
+		t.Fatal(err)
+	}
+	m := waitOpen(t, d, func(ms []message.Message) bool { return len(ms) == 1 && ms[0].TaskID != "" })[0]
+	gs, err := d.GateReader.Where(ctx, gates.Query{Kind: gate.KindProposal, Unit: u})
+	if err != nil || len(gs) != 1 {
+		t.Fatalf("gates %+v %v", gs, err)
+	}
+	if err := d.Gates.Resolve(ctx, gs[0].ID, gates.Resolution{Intent: "approve", By: task.ActorPerson}); !errors.Is(err, messages.ErrNotApplied) {
+		t.Fatalf("approving a refused op: %v", err)
+	}
+	if got, _, _ := d.Messages.Store.Message(ctx, m.ID); got.Open() {
+		t.Fatalf("the reconcile before the consequence left message %+v open", got)
+	}
+	for range 2 {
+		if err := d.Messages.ReconcileProposals(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if open := ps(t, ledger); len(open) != 1 {
+			all, _ := ledger.Proposals(ctx, "")
+			t.Fatalf("open proposals %+v of %+v", open, all)
+		}
+		open, err := d.GateReader.Where(ctx, gates.Query{Kind: gate.KindProposal, Unit: u})
+		if err != nil || len(open) != 1 {
+			t.Fatalf("open gates %+v %v", open, err)
+		}
+		if ended, err := coretasks.Ended(d.Tasks.Task(ctx, open[0].Task)); err != nil || ended {
+			t.Fatalf("the gate %+v is on a task that ended: %v", open[0], err)
+		}
 	}
 }
 
