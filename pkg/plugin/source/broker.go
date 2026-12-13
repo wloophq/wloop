@@ -186,7 +186,8 @@ func (s *hostServer) WakeJob(ctx context.Context, r *pb.WakeJobRequest) (*pb.Wak
 func (s *hostServer) Ask(ctx context.Context, r *pb.AskRequest) (*pb.AskResponse, error) {
 	return hostCall(ctx, s.h.Services, "services", func(h Services) (*pb.AskResponse, error) {
 		res, err := h.Ask(ctx, AskRequest{Prompt: r.GetPrompt(), Schema: raw(r.GetSchemaJson()), Tier: r.GetTier(), MaxCostUSD: r.GetMaxCostUsd(), MeterScope: r.GetMeterScope()})
-		return &pb.AskResponse{Text: res.Text, Model: res.Model, CostUsd: res.CostUSD, Duration: durationpb.New(res.Duration), Tokens: res.Tokens}, err
+		return &pb.AskResponse{Text: res.Text, Model: res.Model, CostUsd: res.CostUSD, Duration: durationpb.New(res.Duration), Tokens: res.Tokens,
+			CacheReadTokens: res.CacheReadTokens, CacheWriteTokens: res.CacheWriteTokens}, err
 	})
 }
 
@@ -391,7 +392,8 @@ func (h *hostClient) Ask(ctx context.Context, req AskRequest) (AskResult, error)
 	if err != nil {
 		return AskResult{}, err
 	}
-	return AskResult{Text: r.GetText(), Model: r.GetModel(), CostUSD: r.CostUsd, Duration: r.GetDuration().AsDuration(), Tokens: r.GetTokens()}, nil
+	return AskResult{Text: r.GetText(), Model: r.GetModel(), CostUSD: r.CostUsd, Duration: r.GetDuration().AsDuration(), Tokens: r.GetTokens(),
+		CacheReadTokens: r.GetCacheReadTokens(), CacheWriteTokens: r.GetCacheWriteTokens()}, nil
 }
 
 func (h *hostClient) Meter(ctx context.Context, s Sample) error {

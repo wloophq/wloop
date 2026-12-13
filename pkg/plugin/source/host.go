@@ -296,13 +296,16 @@ type AskRequest struct {
 }
 
 // AskResult is the agent's answer and what it cost; CostUSD is nil when
-// the agent reported none.
+// the agent reported none. Tokens are what the call read and wrote apart
+// from the prompt cache, whose reads and writes count on their own.
 type AskResult struct {
-	Text     string
-	Model    string
-	CostUSD  *float64
-	Duration time.Duration
-	Tokens   int64
+	Text             string
+	Model            string
+	CostUSD          *float64
+	Duration         time.Duration
+	Tokens           int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
 }
 
 // Sample is one metered call the plugin made, under the host's meter scope.

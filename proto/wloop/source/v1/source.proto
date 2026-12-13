@@ -1229,7 +1229,10 @@ message AskResponse {
   // cost_usd is unset when the agent reported no cost.
   optional double cost_usd = 3;
   google.protobuf.Duration duration = 4;
+  // tokens are what the call read and wrote apart from the cache.
   int64 tokens = 5;
+  int64 cache_read_tokens = 6;
+  int64 cache_write_tokens = 7;
 }
 
 message MeterRequest {

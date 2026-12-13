@@ -222,8 +222,9 @@ func TestRunRecordsEachPassUsage(t *testing.T) {
 	}
 	dev := s[SplitDev].Extractor
 	want := PassUsage{Conversations: 4, TokensReported: 4,
-		Total: Usage{CostUSD: 0.08, Tokens: 28800},
-		Mean:  Usage{CostUSD: 0.02, Tokens: 7200}}
+		Total:   Usage{CostUSD: 0.08, Tokens: 28800},
+		Mean:    Usage{CostUSD: 0.02, Tokens: 7200},
+		PerCall: Quantiles{P50: 0.02, P90: 0.02, P99: 0.02, Max: 0.02}}
 	if dev != want {
 		t.Errorf("dev extractor usage %+v, want %+v", dev, want)
 	}

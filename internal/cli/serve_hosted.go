@@ -156,8 +156,8 @@ func (e *Env) pluginAsk(id string) func(ctx context.Context, req src.AskRequest)
 			return src.AskResult{}, err
 		}
 		out := src.AskResult{Text: string(ans.JSON), Model: ans.Model, CostUSD: ans.CostUSD, Duration: ans.Duration}
-		if ans.Tokens != nil {
-			out.Tokens = ans.Tokens.Input + ans.Tokens.Output
+		if t := ans.Tokens; t != nil {
+			out.Tokens, out.CacheReadTokens, out.CacheWriteTokens = t.Input+t.Output, t.CacheRead, t.CacheWrite
 		}
 		return out, nil
 	}

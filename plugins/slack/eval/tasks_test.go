@@ -3,7 +3,9 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,7 +21,8 @@ const (
 // tasksAsker answers each extraction by the fixture's first message: "ask"
 // waits on the viewer, "twice" twice, "settled" is resolved, "mine" was
 // requested by the viewer and waits on someone else, anything else is someone
-// else's and waits on them.
+// else's and waits on them. A call to fixture xNNN costs $0.0NN and reads NN
+// thousand tokens from the cache and writes 100.
 type tasksAsker struct{ scripted }
 
 func (a *tasksAsker) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
@@ -28,6 +31,9 @@ func (a *tasksAsker) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
 		return ans, err
 	}
 	f := a.fixtureOf(q.Prompt)
+	n, _ := strconv.Atoi(f.ID[1:])
+	cost := float64(n) / 100
+	ans.CostUSD, ans.CacheReadTokens, ans.CacheWriteTokens = &cost, int64(n)*1000, 100
 	var out map[string]any
 	if err := json.Unmarshal(ans.JSON, &out); err != nil {
 		return ans, err
@@ -114,6 +120,46 @@ func TestTasksScoresWhetherAnOpenItemWaitsOnTheViewer(t *testing.T) {
 	for _, f := range file.Fixtures {
 		if f.ID == "x005" && (!f.Predicted || len(f.ViewerItems) != 2) {
 			t.Errorf("x005 %+v", f)
+		}
+	}
+}
+
+func TestTasksRecordEachCallsCostAndItsDistribution(t *testing.T) {
+	set := tasksSet()
+	a := &tasksAsker{scripted{set: set}}
+	o := options(t, a, set)
+	rep, err := RunTasks(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := PassUsage{Conversations: 8, TokensReported: 8,
+		Total:   Usage{CostUSD: 0.38, CacheReadTokens: 38000, CacheWriteTokens: 800},
+		Mean:    Usage{CostUSD: 0.0475, CacheReadTokens: 4750, CacheWriteTokens: 100},
+		PerCall: Quantiles{P50: 0.04, P90: 0.09, P99: 0.09, Max: 0.09}}
+	if got := rep.Score.Extractor; got != want {
+		t.Errorf("extractor usage\n%+v\nwant\n%+v", got, want)
+	}
+	if math.Abs(rep.Score.SpentUSD-0.38) > 1e-9 {
+		t.Errorf("spent %v", rep.Score.SpentUSD)
+	}
+	again, err := RunTasks(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Score.SpentUSD != 0 || again.Score.Extractor != want {
+		t.Errorf("a cached rerun spent %v and reports %+v, want nothing spent and each call's recorded cost", again.Score.SpentUSD, again.Score.Extractor)
+	}
+	var file TasksFile
+	if err := readJSON(filepath.Join(o.Out, o.Label, "tasks.json"), &file); err != nil {
+		t.Fatal(err)
+	}
+	if file.Score.Extractor != want {
+		t.Errorf("tasks.json usage %+v", file.Score.Extractor)
+	}
+	for _, f := range file.Fixtures {
+		n, _ := strconv.Atoi(f.ID[1:])
+		if want := (Call{CostUSD: float64(n) / 100, Model: "scripted", CacheReadTokens: int64(n) * 1000, CacheWriteTokens: 100}); f.Call != want {
+			t.Errorf("%s: call %+v, want %+v", f.ID, f.Call, want)
 		}
 	}
 }

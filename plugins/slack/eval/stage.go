@@ -32,11 +32,18 @@ type Key struct {
 
 type sidecar struct {
 	Key
-	CostUSD float64 `json:"cost_usd"`
-	Model   string  `json:"model,omitempty"`
-	// Tokens are what the call read and wrote, 0 when the agent did not
-	// report them.
-	Tokens int64 `json:"tokens,omitempty"`
+	Call
+}
+
+// Call is what the call behind a stage file cost. Tokens are what it read
+// and wrote apart from the prompt cache; each count is 0 when the agent did
+// not report it.
+type Call struct {
+	CostUSD          float64 `json:"cost_usd"`
+	Model            string  `json:"model,omitempty"`
+	Tokens           int64   `json:"tokens,omitempty"`
+	CacheReadTokens  int64   `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64   `json:"cache_write_tokens,omitempty"`
 }
 
 func keyPath(path string) string { return strings.TrimSuffix(path, ".json") + ".key.json" }
@@ -164,7 +171,8 @@ func (s stage) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
 	if err := writeJSON(s.path, doc); err != nil {
 		return ans, err
 	}
-	return ans, writeJSON(keyPath(s.path), sidecar{Key: k, CostUSD: cost, Model: ans.Model, Tokens: ans.Tokens})
+	return ans, writeJSON(keyPath(s.path), sidecar{Key: k, Call: Call{CostUSD: cost, Model: ans.Model, Tokens: ans.Tokens,
+		CacheReadTokens: ans.CacheReadTokens, CacheWriteTokens: ans.CacheWriteTokens}})
 }
 
 // forget removes a stage file whose answer turned out unfit, so the next

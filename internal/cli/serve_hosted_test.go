@@ -11,6 +11,7 @@ import (
 
 	"github.com/wloophq/wloop/internal/config"
 	"github.com/wloophq/wloop/internal/core/turns"
+	"github.com/wloophq/wloop/internal/domain/usage"
 	"github.com/wloophq/wloop/internal/meter"
 	"github.com/wloophq/wloop/internal/profile"
 	src "github.com/wloophq/wloop/pkg/plugin/source"
@@ -96,6 +97,32 @@ func TestAPluginsAskIsMeteredUnderTheScopeItNames(t *testing.T) {
 		}
 	}
 	t.Fatalf("no job:extract:slack scope in %+v", reg.Totals())
+}
+
+// answeringAsker answers ans and keeps the last call it got.
+type answeringAsker struct {
+	got *turns.Ask
+	ans turns.Answer
+}
+
+func (a answeringAsker) Ask(_ context.Context, q turns.Ask) (turns.Answer, error) {
+	*a.got = q
+	return a.ans, nil
+}
+
+func TestAPluginsAskReportsTheCacheTokensApartFromTheTokensItReadAndWrote(t *testing.T) {
+	cfg := config.Config{Agent: "fake"}
+	var got turns.Ask
+	a := answeringAsker{got: &got, ans: turns.Answer{JSON: []byte(`{}`), Tokens: &usage.Tokens{Input: 10, Output: 5, CacheRead: 3000, CacheWrite: 800}}}
+	e := &Env{StateDir: t.TempDir(), LoadConfig: func() (config.Config, error) { return cfg, nil },
+		Agents: map[string]turns.Agent{"fake": askOnlyAgent{asker: a}}}
+	res, err := e.pluginAsk("slack")(context.Background(), src.AskRequest{Prompt: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Tokens != 15 || res.CacheReadTokens != 3000 || res.CacheWriteTokens != 800 {
+		t.Errorf("tokens %d, cache read %d, cache write %d; want 15, 3000 and 800", res.Tokens, res.CacheReadTokens, res.CacheWriteTokens)
+	}
 }
 
 type overBudgetAsker struct{}

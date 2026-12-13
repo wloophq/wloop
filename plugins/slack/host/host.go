@@ -58,7 +58,10 @@ type Answer struct {
 	// CostUSD is nil when the agent did not report it.
 	CostUSD  *float64
 	Duration time.Duration
-	Tokens   int64
+	// Tokens are what the call read and wrote apart from the prompt cache.
+	Tokens           int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
 }
 
 var (
@@ -96,7 +99,8 @@ func (b Broker) Ask(ctx context.Context, a Ask) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{JSON: []byte(res.Text), Model: res.Model, CostUSD: res.CostUSD, Duration: res.Duration, Tokens: res.Tokens}, nil
+	return Answer{JSON: []byte(res.Text), Model: res.Model, CostUSD: res.CostUSD, Duration: res.Duration, Tokens: res.Tokens,
+		CacheReadTokens: res.CacheReadTokens, CacheWriteTokens: res.CacheWriteTokens}, nil
 }
 
 // Profile reads path in the plugin's profile layer.

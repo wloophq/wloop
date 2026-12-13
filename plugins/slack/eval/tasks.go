@@ -29,7 +29,10 @@ type TaskScore struct {
 	FalsePositives     map[string]int `json:"false_positives"`
 	FalseNegatives     map[string]int `json:"false_negatives"`
 	Failed             int            `json:"failed"`
-	SpentUSD           float64        `json:"spent_usd"`
+	// SpentUSD is what this run spent; a cached answer costs it nothing.
+	SpentUSD float64 `json:"spent_usd"`
+	// Extractor is what the calls behind the answers cost, cached ones included.
+	Extractor PassUsage `json:"extractor"`
 }
 
 type TaskResult struct {
@@ -37,6 +40,8 @@ type TaskResult struct {
 	Expect      Expect   `json:"expect"`
 	Predicted   bool     `json:"predicted"`
 	ViewerItems []string `json:"viewer_items"`
+	// Call is what the extraction call cost.
+	Call Call `json:"call"`
 }
 
 // TasksFile is what RunTasks writes to <out>/<label>/tasks.json.
@@ -86,7 +91,8 @@ func RunTasks(ctx context.Context, o Options) (TasksReport, error) {
 		if err != nil {
 			return "", fmt.Errorf("extraction: %w", err)
 		}
-		tr := TaskResult{ID: fr.f.ID, Expect: *fr.f.Expect, ViewerItems: viewerItems(res, v.ID)}
+		sc, _ := stageSidecar(es.path)
+		tr := TaskResult{ID: fr.f.ID, Expect: *fr.f.Expect, ViewerItems: viewerItems(res, v.ID), Call: sc.Call}
 		tr.Predicted = len(tr.ViewerItems) > 0
 		mu.Lock()
 		results = append(results, tr)
@@ -103,7 +109,11 @@ func RunTasks(ctx context.Context, o Options) (TasksReport, error) {
 	if err := writeJSON(filepath.Join(r.o.Out, r.o.Label, "tasks.json"), TasksFile{Score: rep.Score, Fixtures: results}); err != nil {
 		return rep, err
 	}
+	u := rep.Score.Extractor
 	fmt.Fprintf(r.o.Log, "%s: $%.2f spent, precision %.2f, recall %.2f, %d failed\n", r.o.Label, spent, rep.Score.Precision, rep.Score.Recall, failed)
+	fmt.Fprintf(r.o.Log, "%s: %d calls, $%.4f in all; per call mean $%.4f, p50 $%.4f, p90 $%.4f, p99 $%.4f, max $%.4f; cache read %.0f and written %.0f tokens a call\n",
+		r.o.Label, u.Conversations, u.Total.CostUSD, u.Mean.CostUSD, u.PerCall.P50, u.PerCall.P90, u.PerCall.P99, u.PerCall.Max,
+		u.Mean.CacheReadTokens, u.Mean.CacheWriteTokens)
 	switch {
 	case stopped:
 		return rep, fmt.Errorf("%w ($%.2f of $%.2f spent)", ErrBudget, spent, r.o.MaxUSD)
@@ -144,6 +154,11 @@ func scoreTasks(results []TaskResult) TaskScore {
 			items += len(r.ViewerItems)
 		}
 	}
+	calls := make([]Call, len(results))
+	for i, r := range results {
+		calls[i] = r.Call
+	}
+	s.Extractor = usageOf(calls)
 	s.Precision = ratio(s.TP, s.TP+s.FP)
 	s.Recall = ratio(s.TP, s.TP+s.FN)
 	s.ViewerItemsPerTask = ratio(items, s.TP+s.FP)

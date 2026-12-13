@@ -89,7 +89,7 @@ func (r *recorder) Ask(_ context.Context, req source.AskRequest) (source.AskResu
 	if r.askErr != nil {
 		return source.AskResult{}, r.askErr
 	}
-	return source.AskResult{Text: "yes", Model: "small-1", CostUSD: ptr(0.02), Duration: 2 * time.Second, Tokens: 120}, nil
+	return source.AskResult{Text: "yes", Model: "small-1", CostUSD: ptr(0.02), Duration: 2 * time.Second, Tokens: 120, CacheReadTokens: 3000, CacheWriteTokens: 800}, nil
 }
 
 func (r *recorder) Meter(context.Context, source.Sample) error { return nil }
@@ -255,6 +255,7 @@ func (s tooler) CallTool(ctx context.Context, call source.ToolCall) (source.Tool
 	}
 	out, _ := json.Marshal(map[string]any{
 		"effects": se.AllowedEffects, "answer": ans.Text, "model": ans.Model, "cost": *ans.CostUSD, "item": res[0].Item,
+		"tokens":   []int64{ans.Tokens, ans.CacheReadTokens, ans.CacheWriteTokens},
 		"priority": source.CallOf(ctx).Priority, "wake": errors.Is(wakeErr, source.ErrUnsupported),
 		"event": evs[0].Key, "host": string(cfg.Host), "prompt": string(prompt),
 		"gate": gate.Gate, "draft": gate.Draft, "state": gate.State, "moved": moved, "written": written, "holds": holds,
@@ -312,6 +313,7 @@ func TestBrokerCallbackReachesTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{"effects": []any{"pull.nudged"}, "answer": "yes", "model": "small-1", "cost": 0.02, "item": "icreate",
+		"tokens":   []any{float64(120), float64(3000), float64(800)},
 		"priority": float64(source.PriorityBackground), "wake": true, "event": "review:9", "host": `{"sweep":{"fast":"1m"}}`, "prompt": "profile prompts/extract.md",
 		"gate": "g-1", "draft": float64(4), "state": "approved", "moved": float64(1), "written": false,
 		"holds": []any{map[string]any{"Holds": true, "Err": ""}, map[string]any{"Holds": false, "Err": ""}, map[string]any{"Holds": false, "Err": "no owner"}}}
