@@ -2,6 +2,8 @@ package eval
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -159,13 +161,13 @@ func TestRunWritesEveryStage(t *testing.T) {
 	for _, f := range set.Fixtures {
 		in := inputOf(t, o, f)
 		conv := extract.Render(Plain(in))
-		want, _ := extract.Prompt(in)
+		wantSystem, want, _ := extract.Prompt(in)
 		found := map[string]bool{}
 		for _, q := range stages["oracle"] {
 			found["oracle"] = found["oracle"] || strings.Contains(q.Prompt, conv)
 		}
 		for _, q := range stages["ledger"] {
-			found["ledger"] = found["ledger"] || q.Prompt == want
+			found["ledger"] = found["ledger"] || q.Prompt == want && q.System == wantSystem
 		}
 		for _, q := range stages["blind"] {
 			if !strings.Contains(q.Prompt, "summary of "+f.ID+"\n") {
@@ -222,8 +224,9 @@ func TestRunRecordsEachPassUsage(t *testing.T) {
 	}
 	dev := s[SplitDev].Extractor
 	want := PassUsage{Conversations: 4, TokensReported: 4,
-		Total: Usage{CostUSD: 0.08, Tokens: 28800},
-		Mean:  Usage{CostUSD: 0.02, Tokens: 7200}}
+		Total:   Usage{CostUSD: 0.08, Tokens: 28800},
+		Mean:    Usage{CostUSD: 0.02, Tokens: 7200},
+		PerCall: Quantiles{P50: 0.02, P90: 0.02, P99: 0.02, Max: 0.02}}
 	if dev != want {
 		t.Errorf("dev extractor usage %+v, want %+v", dev, want)
 	}
@@ -262,6 +265,7 @@ func TestCacheKeyMismatchRefuses(t *testing.T) {
 		{"now", func(o *Options) { o.Now = "2026-12-01T08:00:00Z" }},
 		{"tier", func(o *Options) { o.JudgeTier = host.TierBalanced }},
 		{"prompt", func(o *Options) { o.Template = "{{VIEWER_ID}} {{CONVERSATION}}" }},
+		{"system part", func(o *Options) { o.Template = "Be brief.\n" + shippedTemplate(t) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &scripted{set: set}
@@ -388,24 +392,39 @@ func TestSplitRule(t *testing.T) {
 	}
 }
 
-func TestExtractorPromptMatchesShipped(t *testing.T) {
+func shippedTemplate(t *testing.T) string {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(profileDir, extract.PromptFile))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return string(raw)
+}
+
+func TestExtractorPromptMatchesShipped(t *testing.T) {
+	tmpl := shippedTemplate(t)
 	set := loadSet(t, fixturesDir)
 	o := Options{Set: set}
 	for _, f := range set.Fixtures {
 		in := inputOf(t, o, f)
-		want, _ := extract.Prompt(in)
-		got, _ := ExtractorPrompt(string(raw), in)
-		if got != want {
+		wantSystem, want, _ := extract.Prompt(in)
+		gotSystem, got, _ := ExtractorPrompt(tmpl, in)
+		if got != want || gotSystem != wantSystem || gotSystem == "" {
 			t.Errorf("%s: the template fill differs from extract.Prompt", f.ID)
 		}
 	}
-	bare, _ := ExtractorPrompt("{{VIEWER_ID}} {{NOW}}\n{{CONVERSATION}}", inputOf(t, o, set.Fixtures[0]))
+	_, bare, _ := ExtractorPrompt("{{VIEWER_ID}} {{NOW}}\n{{CONVERSATION}}", inputOf(t, o, set.Fixtures[0]))
 	if !strings.Contains(bare, "## Schema notes") {
 		t.Errorf("a template without a ledger gets no schema notes")
+	}
+	if _, _, err := ExtractorPrompt("{{CONVERSATION}}\n"+extract.SystemEnd+"\n{{NOW}}", inputOf(t, o, set.Fixtures[0])); err == nil {
+		t.Error("a template with the conversation above its split was filled")
+	}
+	if err := CheckTemplate(strings.Replace(tmpl, "{{NOW}}", "", 1) + "\n{{NOW}}"); err != nil {
+		t.Errorf("the shipped template with now moved down: %v", err)
+	}
+	if err := CheckTemplate(strings.Replace(tmpl, extract.SystemEnd, "", 1) + "\n" + extract.SystemEnd); err == nil {
+		t.Error("a candidate with every call's text above its split was kept")
 	}
 }
 
@@ -453,5 +472,18 @@ func TestFixturesAreSynthetic(t *testing.T) {
 				t.Errorf("%s.md lacks %s", name, p)
 			}
 		}
+	}
+}
+
+func TestAStageKeySeparatesTheSystemPartFromTheMessage(t *testing.T) {
+	const schema = `{"type":"object"}`
+	if promptSHA("rules\x00more", "message", schema) == promptSHA("rules", "more\x00message", schema) {
+		t.Error("two calls that split one text differently share a stage key")
+	}
+	if h := sha256.Sum256([]byte("message\x00" + schema)); promptSHA("", "message", schema) != hex.EncodeToString(h[:]) {
+		t.Error("a call without a system part changed its key")
+	}
+	if promptSHA("", "message", schema) == promptSHA("message", "", schema) {
+		t.Error("a system part and a message of one text share a key")
 	}
 }

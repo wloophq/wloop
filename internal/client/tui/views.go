@@ -355,27 +355,38 @@ func (s *taskSet) move(units []unit.Unit) {
 }
 
 // apply takes a page: false when it is a delta the set cannot take, from
-// another epoch or before any full page. An older delta is ignored.
+// another epoch, before any full page, with no order (a daemon older than
+// it), or ordering a task the set holds nowhere. An older delta is ignored. A delta's order is the view's whole
+// order: the set keeps the tasks it names, in its order.
 func (s *taskSet) apply(p api.TasksPage) bool {
 	switch {
 	case p.Full:
-		s.order, s.byID = nil, map[string]api.TaskView{}
+		s.order, s.byID = make([]string, 0, len(p.Tasks)), make(map[string]api.TaskView, len(p.Tasks))
+		for _, e := range p.Tasks {
+			s.order, s.byID[e.ID] = append(s.order, e.ID), e
+		}
 	case s.since.Epoch == "" || p.Epoch != s.since.Epoch:
 		return false
 	case p.Rev < s.since.Rev:
 		return true
-	}
-	for _, e := range p.Tasks {
-		if _, ok := s.byID[e.ID]; !ok {
-			s.order = append(s.order, e.ID)
+	case p.Order == nil:
+		return false
+	default:
+		byID := make(map[string]api.TaskView, len(p.Order))
+		for _, e := range p.Tasks {
+			byID[e.ID] = e
 		}
-		s.byID[e.ID] = e
-	}
-	for _, id := range p.Removed {
-		if _, ok := s.byID[id]; ok {
-			delete(s.byID, id)
-			s.order = slices.DeleteFunc(s.order, func(x string) bool { return x == id })
+		for _, id := range p.Order {
+			if _, ok := byID[id]; ok {
+				continue
+			}
+			e, ok := s.byID[id]
+			if !ok {
+				return false
+			}
+			byID[id] = e
 		}
+		s.order, s.byID = slices.Clone(p.Order), byID
 	}
 	s.since = api.Since{Epoch: p.Epoch, Rev: p.Rev}
 	return true

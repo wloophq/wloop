@@ -8,14 +8,16 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	src "github.com/wloophq/wloop/pkg/plugin/source"
 	slack "github.com/wloophq/wloop/plugins/slack/domain"
 	"github.com/wloophq/wloop/plugins/slack/items"
 	"github.com/wloophq/wloop/plugins/slack/jsonschema"
 )
 
 // MaxPromptWords caps the extraction prompt's template, counted as space-separated words.
-const MaxPromptWords = 6100
+const MaxPromptWords = 6200
 
 // PromptFile, BriefSchemaFile and CitedFile are the extraction's prompt, its brief's schema and the block
 // that holds the cited items, {{ITEMS}}, in the plugin's profile layer. Untrusted text is defused only of the
@@ -27,6 +29,37 @@ const (
 )
 
 const citedItems = "{{ITEMS}}"
+
+// SystemEnd splits the extraction prompt's template: the part before it is the call's system part, which the
+// agent's prompt cache keeps across calls, and the part after it the call's message.
+const SystemEnd = src.SystemEnd
+
+// SplitTemplate is t's system part and its message, each trimmed; a template without SystemEnd is all message.
+func SplitTemplate(t string) (system, message string) {
+	before, after, ok := strings.Cut(t, SystemEnd)
+	if !ok {
+		return "", t
+	}
+	return strings.TrimSpace(before), strings.TrimSpace(after)
+}
+
+// callPlaceholders are the placeholders each call fills differently, which only the message may hold: in the
+// system part they would break the agent's prompt cache and put a conversation's text on its command line.
+var callPlaceholders = []string{"{{NOW}}", "{{LEDGER}}", "{{CITED}}", "{{VOCABULARY}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
+
+// CheckSplit refuses a template that holds SystemEnd more than once, or a placeholder of one call's text above it.
+func CheckSplit(t string) error {
+	if n := strings.Count(t, SystemEnd); n > 1 {
+		return fmt.Errorf("extract: %s holds %s %d times, want at most once", PromptFile, SystemEnd, n)
+	}
+	system, _ := SplitTemplate(t)
+	for _, p := range callPlaceholders {
+		if strings.Contains(system, p) {
+			return fmt.Errorf("extract: %s holds %s above %s, where only what every call shares goes", PromptFile, p, SystemEnd)
+		}
+	}
+	return nil
+}
 
 //go:embed schema.json
 var answerSchemaJSON string
@@ -51,6 +84,9 @@ type Prompts struct {
 func NewPrompts(template, briefSchema, cited string) (*Prompts, error) {
 	if strings.Count(cited, citedItems) != 1 {
 		return nil, fmt.Errorf("extract: %s must hold %s once", CitedFile, citedItems)
+	}
+	if err := CheckSplit(template); err != nil {
+		return nil, err
 	}
 	out, s, err := compose(answerSchemaJSON, briefSchema)
 	if err != nil {
@@ -100,14 +136,15 @@ func (p *Prompts) Schema() string { return p.schemaJSON }
 
 var errNoPrompts = errors.New("extract: no prompts")
 
-// Prompt fills the extraction prompt for in; each placeholder is replaced once, so text in the
-// conversation that looks like a placeholder stays as written.
-func Prompt(in Input) (string, error) {
+// Prompt fills the extraction prompt for in: its system part and its message, as SplitTemplate splits the
+// template. Each placeholder is replaced once, so text in the conversation that looks like a placeholder, or
+// like SystemEnd, stays as written.
+func Prompt(in Input) (system, message string, err error) {
 	if in.Prompts == nil {
-		return "", errNoPrompts
+		return "", "", errNoPrompts
 	}
 	if in.Viewer.ID == "" {
-		return "", fmt.Errorf("extract: no viewer")
+		return "", "", fmt.Errorf("extract: no viewer")
 	}
 	lang := in.Language
 	if lang == "" {
@@ -117,7 +154,7 @@ func Prompt(in Input) (string, error) {
 	if name == "" {
 		name = in.Viewer.ID
 	}
-	return strings.NewReplacer(
+	r := strings.NewReplacer(
 		"{{VIEWER_ID}}", in.Viewer.ID,
 		"{{VIEWER_NAME}}", name,
 		"{{NOW}}", in.Now.In(zone(in)).Format("2006-01-02 15:04 MST (Monday)"),
@@ -127,7 +164,9 @@ func Prompt(in Input) (string, error) {
 		"{{CONTEXTS}}", renderContexts(in.Contexts),
 		"{{VOCABULARY}}", VocabularyOf(in.Vocabulary),
 		"{{CONVERSATION}}", Render(in),
-	).Replace(in.Prompts.template), nil
+	)
+	system, message = SplitTemplate(in.Prompts.template)
+	return r.Replace(system), r.Replace(message), nil
 }
 
 // VocabularyOf is the vocabulary line of the prompt.
@@ -167,7 +206,7 @@ func renderLedger(in Input) string {
 		fmt.Fprintf(&b, "  requester: %s; assignees: %s; basis: %s; waiting on: %s\n",
 			person(it.Requester), people(it.Assignees), it.Basis, people(it.WaitingOn))
 		fmt.Fprintf(&b, "  origin: %s; confidence: %s", tsOfRef(it.Origin.Ref), it.Confidence)
-		if it.Deadline != "" {
+		if isDeadline(it.Deadline) {
 			fmt.Fprintf(&b, "; deadline: %s", it.Deadline)
 		}
 		if it.Evidence.Anchor.Ref != "" {
@@ -177,8 +216,8 @@ func renderLedger(in Input) string {
 		if it.Ambiguity != "" {
 			fmt.Fprintf(&b, "  ambiguity: %s\n", it.Ambiguity)
 		}
-		if it.Context != "" {
-			fmt.Fprintf(&b, "  context: %s\n", oneLine(it.Context))
+		if c := contextOf(it); c != "" {
+			fmt.Fprintf(&b, "  context: %s\n", c)
 		}
 		for _, o := range it.Options {
 			fmt.Fprintf(&b, "  option: %s (backed by %s)\n", o.Label, people(o.ArguedBy))
@@ -188,6 +227,29 @@ func renderLedger(in Input) string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// contextOf is it's context as the ledger renders it: a deadline the host cannot read, written before the
+// extraction asked for a date, joins it, so the answer keeps its text in context.
+func contextOf(it items.Item) string {
+	c := oneLine(it.Context)
+	if it.Deadline == "" || isDeadline(it.Deadline) {
+		return c
+	}
+	d := "deadline " + oneLine(it.Deadline)
+	if c == "" {
+		return d
+	}
+	return c + "; " + d
+}
+
+// isDeadline says whether s is a deadline the host reads into a task's due: YYYY-MM-DD, or an RFC 3339 instant.
+func isDeadline(s string) bool {
+	if _, err := time.Parse(time.RFC3339, s); err == nil {
+		return true
+	}
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
 }
 
 func (p *Prompts) renderCited(cited []items.Item) string {

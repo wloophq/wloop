@@ -62,7 +62,7 @@ beforeEach(() => {
     "/api/views": { views: [{ id: "needs-me", label: "Needs me" }] },
   });
   daemon.fallback = (c) => {
-    if (c.url.startsWith("/api/tasks?")) return { epoch: "t1", rev: 1, full: !c.url.includes("since"), tasks: [], removed: [], counters: { views: {} } };
+    if (c.url.startsWith("/api/tasks?")) return { epoch: "t1", rev: 1, full: !c.url.includes("since"), tasks: [], order: [], counters: { views: {} } };
     if (/^\/api\/units\/[^/]+\/[^/]+\/tasks$/.test(c.url)) return [];
     if (/^\/api\/units\/[^/]+\/[^/]+$/.test(c.url)) return { row: { unit: unit("a/b#1"), kind: "review" }, events: [] };
     if (/^\/api\/tasks\/[^/?]+\/timeline/.test(c.url)) return [];
@@ -394,8 +394,8 @@ describe("reconcile through the sync", () => {
     await boot();
     tasksState.page = null;
     daemon.fallback = ((prev) => (c) => {
-      if (c.url === "/api/tasks?view=needs-me") return { epoch: "t1", rev: 1, full: true, tasks: [{ id: "e-1", title: "One" }, { id: "e-2", title: "Two" }], removed: [], counters: { views: {} } };
-      if (c.url.startsWith("/api/tasks?view=needs-me&since=t1%3A1")) return { epoch: "t1", rev: 2, full: false, tasks: [{ id: "e-2", title: "Two again" }], removed: [], counters: { views: {} } };
+      if (c.url === "/api/tasks?view=needs-me") return { epoch: "t1", rev: 1, full: true, tasks: [{ id: "e-1", title: "One" }, { id: "e-2", title: "Two" }], counters: { views: {} } };
+      if (c.url.startsWith("/api/tasks?view=needs-me&since=t1%3A1")) return { epoch: "t1", rev: 2, full: false, tasks: [{ id: "e-2", title: "Two again" }], order: ["e-1", "e-2"], counters: { views: {} } };
       return prev(c);
     })(daemon.fallback);
     message({ rev: 1, all: true });

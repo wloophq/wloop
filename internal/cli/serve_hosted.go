@@ -146,7 +146,7 @@ func (e *Env) pluginAsk(id string) func(ctx context.Context, req src.AskRequest)
 				return src.AskResult{}, err
 			}
 		}
-		ans, err := a.Ask(ctx, turns.Ask{Tier: tier, Prompt: req.Prompt, Schema: string(req.Schema), MaxCostUSD: req.MaxCostUSD})
+		ans, err := a.Ask(ctx, turns.Ask{Tier: tier, System: req.System, Prompt: req.Prompt, Schema: string(req.Schema), MaxCostUSD: req.MaxCostUSD})
 		switch {
 		case errors.Is(err, turns.ErrUnfit):
 			return src.AskResult{}, fmt.Errorf("%w: %v", src.ErrUnfit, err)
@@ -156,8 +156,8 @@ func (e *Env) pluginAsk(id string) func(ctx context.Context, req src.AskRequest)
 			return src.AskResult{}, err
 		}
 		out := src.AskResult{Text: string(ans.JSON), Model: ans.Model, CostUSD: ans.CostUSD, Duration: ans.Duration}
-		if ans.Tokens != nil {
-			out.Tokens = ans.Tokens.Input + ans.Tokens.Output
+		if t := ans.Tokens; t != nil {
+			out.Tokens, out.CacheReadTokens, out.CacheWriteTokens = t.Input+t.Output, t.CacheRead, t.CacheWrite
 		}
 		return out, nil
 	}

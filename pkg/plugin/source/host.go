@@ -285,8 +285,23 @@ type Wake struct {
 	When  string
 }
 
+// FeatureAskSystem is a host that hands AskRequest.System to its agent apart from Prompt; to a host without it,
+// the SDK sends System at the head of Prompt.
+const FeatureAskSystem = "ask.system"
+
+// Features are what this version's host services do beyond the first version of the protocol: the host passes
+// them as the HostFeatures of a kind's StartRequest.
+func Features() []string { return []string{FeatureAskSystem} }
+
+// SystemEnd is the line a plugin's prompt template ends its system part with. A host removes it from a prompt
+// that comes with no system part, as an older plugin, which leaves it in, sends one.
+const SystemEnd = "{{END_OF_SYSTEM}}"
+
 // AskRequest is a prompt for the host's agent.
 type AskRequest struct {
+	// System is read before Prompt as the agent's system prompt, which its
+	// prompt cache keeps across calls that share it; "" is none.
+	System string
 	Prompt string
 	// Schema is the JSON schema the answer matches; nil asks for text.
 	Schema     json.RawMessage
@@ -296,13 +311,16 @@ type AskRequest struct {
 }
 
 // AskResult is the agent's answer and what it cost; CostUSD is nil when
-// the agent reported none.
+// the agent reported none. Tokens are what the call read and wrote apart
+// from the prompt cache, whose reads and writes count on their own.
 type AskResult struct {
-	Text     string
-	Model    string
-	CostUSD  *float64
-	Duration time.Duration
-	Tokens   int64
+	Text             string
+	Model            string
+	CostUSD          *float64
+	Duration         time.Duration
+	Tokens           int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
 }
 
 // Sample is one metered call the plugin made, under the host's meter scope.

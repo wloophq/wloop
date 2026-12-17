@@ -2,6 +2,7 @@ package plugin_test
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -91,7 +92,7 @@ func TestAPluginServesSeveralKinds(t *testing.T) {
 			t.Errorf("%s Health = %+v, %v", c.Kind(), h, err)
 		}
 	}
-	if err := a.Start(ctx, plugin.StartRequest{StateDir: "/state/plugins/acme", HostBroker: 7}); err != nil {
+	if err := a.Start(ctx, plugin.StartRequest{StateDir: "/state/plugins/acme", HostBroker: 7, HostFeatures: []string{"ask.system"}}); err != nil {
 		t.Fatal(err)
 	}
 	units := []plugin.Unit{{Provider: "acme", Key: "acme/api#1"}}
@@ -102,7 +103,7 @@ func TestAPluginServesSeveralKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	ra, rb := alpha.record(), beta.record()
-	if !slices.Equal(ra.starts, []plugin.StartRequest{{StateDir: "/state/plugins/acme", HostBroker: 7}}) || len(rb.starts) != 0 {
+	if !reflect.DeepEqual(ra.starts, []plugin.StartRequest{{StateDir: "/state/plugins/acme", HostBroker: 7, HostFeatures: []string{"ask.system"}}}) || len(rb.starts) != 0 {
 		t.Errorf("starts: alpha %v, beta %v", ra.starts, rb.starts)
 	}
 	if len(ra.notes) != 0 || len(rb.notes) != 1 || !slices.Equal(rb.notes[0].units, units) || !slices.Equal(rb.notes[0].topics, []plugin.Topic{plugin.TopicRounds}) {

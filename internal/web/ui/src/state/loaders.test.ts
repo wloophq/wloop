@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { J } from "../lib/util";
 import { actionStates } from "../lib/actions";
 import { lensOf, pipelineOf } from "../lib/lens";
 import { taskLensItems } from "../lib/tasks";
@@ -29,13 +30,13 @@ describe("the task lists", () => {
   test("the first load resolves a core view once its catalog is in", async () => {
     resetStore(undefined, "#view=focus");
     daemon.pages["/api/views"] = viewsCatalog();
-    daemon.fallback = () => ({ epoch: "e", rev: 1, full: true, tasks: [], removed: [], counters: { views: {} } });
+    daemon.fallback = () => ({ epoch: "e", rev: 1, full: true, tasks: [], counters: { views: {} } });
     await loadTasks();
     expect(daemon.urls).toEqual(["/api/views", "/api/tasks?view=focus"]);
   });
 
   test("a views version change rereads the views catalog", async () => {
-    const page = (rev: number, specs: string) => ({ epoch: "ep", rev, full: rev === 1, tasks: [], removed: [], counters: { views: {} }, specs });
+    const page = (rev: number, specs: string) => ({ epoch: "ep", rev, full: rev === 1, tasks: [], order: [], counters: { views: {} }, specs });
     const pages = [page(1, "v1"), page(2, "v2"), page(3, "v2")];
     const cats = [{ ...viewsCatalog(), version: "v1" }, { ...viewsCatalog(), version: "v2" }];
     daemon.fallback = (c) => (c.url === "/api/views" ? cats.shift() : pages.shift());
@@ -52,7 +53,7 @@ describe("the task lists", () => {
     daemon.fallback = (c) => {
       if (c.url === "/api/views") return viewsCatalog();
       if (fail) throw new Error("down");
-      return { epoch: "ep", rev: 1, full: !c.url.includes("since"), tasks: [], removed: [], counters: { views: {} } };
+      return { epoch: "ep", rev: 1, full: !c.url.includes("since"), tasks: [], order: [], counters: { views: {} } };
     };
     const route = { ...readHash(), view: "inbox", area: "", ctx: [] };
     await loadTasks(route);
@@ -63,6 +64,34 @@ describe("the task lists", () => {
     await loadTasks(route);
     const held = "/api/tasks?view=inbox&since=ep%3A1&units=github%3Aa%2Fb%231&units=slack%3AT1%2FC1%2F1";
     expect(daemon.urls).toEqual(["/api/views", "/api/tasks?view=inbox", "/api/tasks?view=inbox&since=ep%3A1&units=github%3Aa%2Fb%231", held, "/api/tasks?view=inbox&since=ep%3A1"]);
+  });
+});
+
+describe("a tasks page since a position", () => {
+  const route = () => ({ ...readHash(), view: "inbox", area: "", ctx: [] });
+  const ids = () => tasksState.tasks.map((e: J) => e.id);
+  const full = { epoch: "ep", rev: 1, full: true, tasks: [task("a", "inbox"), task("b", "inbox"), task("c", "inbox")], counters: { views: {} } };
+
+  test("places the tasks in the daemon's order: one whose due moved, one new, and one gone", async () => {
+    const delta = { epoch: "ep", rev: 2, full: false, tasks: [task("c", "inbox", { title: "Due sooner" }), task("d", "inbox")], order: ["c", "a", "d"], counters: { views: {} } };
+    const pages = [full, delta];
+    daemon.fallback = (c) => (c.url === "/api/views" ? viewsCatalog() : pages.shift());
+    await loadTasks(route());
+    await loadTasks(route());
+    expect(daemon.urls).toEqual(["/api/views", "/api/tasks?view=inbox", "/api/tasks?view=inbox&since=ep%3A1"]);
+    expect(ids()).toEqual(["c", "a", "d"]);
+    expect(tasksState.tasks[0].title).toBe("Due sooner");
+  });
+
+  test("reads the list whole when the order names a task it holds nowhere", async () => {
+    const delta = { epoch: "ep", rev: 2, full: false, tasks: [], order: ["b", "z"], counters: { views: {} } };
+    const whole = { epoch: "ep", rev: 2, full: true, tasks: [task("b", "inbox"), task("z", "inbox")], counters: { views: {} } };
+    const pages = [full, delta, whole];
+    daemon.fallback = (c) => (c.url === "/api/views" ? viewsCatalog() : pages.shift());
+    await loadTasks(route());
+    await loadTasks(route());
+    expect(daemon.urls).toEqual(["/api/views", "/api/tasks?view=inbox", "/api/tasks?view=inbox&since=ep%3A1", "/api/tasks?view=inbox"]);
+    expect(ids()).toEqual(["b", "z"]);
   });
 });
 

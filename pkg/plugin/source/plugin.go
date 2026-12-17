@@ -30,7 +30,7 @@ type impl struct {
 func (i *impl) Health(ctx context.Context) (plugin.Health, error) { return i.src.Health(ctx) }
 
 func (i *impl) Start(ctx context.Context, req plugin.StartRequest) error {
-	h := &hostClient{}
+	h := &hostClient{features: req.HostFeatures}
 	if req.HostBroker != 0 {
 		i.mu.Lock()
 		broker := i.broker

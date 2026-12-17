@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"slices"
+	"time"
 
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/domain/decision"
@@ -44,7 +45,8 @@ type Action struct {
 	Kind, ID string
 }
 
-// Queue is kind k's items over the tasks of its view that keep takes (every one when nil).
+// Queue is kind k's items over the tasks of its view that keep takes (every one when nil), in the view's order,
+// each item's own decision standing for its task's oldest when Lists is a DecisionOrder.
 func (s Service) Queue(ctx context.Context, k decision.Kind, keep coretasks.Keep) (Queue, error) {
 	kw := s.Words.Kind(k)
 	sets, err := s.Lists.Sets(ctx, []task.View{kw.View}, keep)
@@ -55,7 +57,9 @@ func (s Service) Queue(ctx context.Context, k decision.Kind, keep coretasks.Keep
 	if q.Items, err = s.items(ctx, k, sets[kw.View]); err != nil {
 		return Queue{}, err
 	}
-	slices.SortStableFunc(q.Items, func(a, b Item) int { return a.Found.Since.Compare(b.Found.Since) })
+	if q.Items, err = s.ordered(ctx, kw.View, q.Items); err != nil {
+		return Queue{}, err
+	}
 	if p, ok := onePlugin(q.Items); ok {
 		pk := s.Words.Plugin(p).Kinds[k]
 		if pk.Queue != "" {
@@ -82,8 +86,8 @@ func (s Service) QueueAll(ctx context.Context, order []decision.Kind, sort decis
 	return out, nil
 }
 
-// items are the items of the decisions of kind k ts wait on that Serves keeps, in ts's order: what a queue lists
-// and its home counter counts.
+// items are the items of the decisions of kind k ts wait on that Serves keeps, in ts's order, a task's oldest
+// decision first: what a queue lists and its home counter counts.
 func (s Service) items(ctx context.Context, k decision.Kind, ts []task.Task) ([]Item, error) {
 	kw := s.Words.Kind(k)
 	var out []Item
@@ -92,6 +96,8 @@ func (s Service) items(ctx context.Context, k decision.Kind, ts []task.Task) ([]
 		if err != nil {
 			return nil, err
 		}
+		found = slices.Clone(found)
+		slices.SortStableFunc(found, func(a, b decision.Found) int { return a.Since.Compare(b.Since) })
 		for _, f := range found {
 			if f.Kind == k {
 				out = append(out, s.item(kw, e, f))
@@ -102,6 +108,28 @@ func (s Service) items(ctx context.Context, k decision.Kind, ts []task.Task) ([]
 		return out, nil
 	}
 	return s.Serves.Servable(ctx, out)
+}
+
+// ordered are items as Lists, when a DecisionOrder, orders them in view; as they are otherwise.
+func (s Service) ordered(ctx context.Context, view task.View, items []Item) ([]Item, error) {
+	o, ok := s.Lists.(DecisionOrder)
+	if !ok || len(items) < 2 {
+		return items, nil
+	}
+	ts := make([]task.Task, len(items))
+	since := make([]time.Time, len(items))
+	for i, it := range items {
+		ts[i], since[i] = it.Task, it.Found.Since
+	}
+	order, err := o.SortDecisions(ctx, view, ts, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Item, len(order))
+	for i, j := range order {
+		out[i] = items[j]
+	}
+	return out, nil
 }
 
 func (s Service) item(kw KindWords, e task.Task, f decision.Found) Item {

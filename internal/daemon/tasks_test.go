@@ -257,8 +257,12 @@ func TestTasksSinceIsIncremental(t *testing.T) {
 	}
 	since := func(p api.TasksPage) string { return api.Since{Epoch: p.Epoch, Rev: p.Rev}.String() }
 	got := r.page(t, "view=inbox&since="+url.QueryEscape(since(inbox)))
-	if got.Full || len(got.Tasks) != 0 || !slices.Equal(got.Removed, []string{"t-4"}) || got.Rev != inbox.Rev+1 {
+	left := slices.DeleteFunc(taskIDs(inbox.Tasks), func(id string) bool { return id == "t-4" })
+	if got.Full || len(got.Tasks) != 0 || !slices.Equal(got.Order, left) || len(left) != len(inbox.Tasks)-1 || got.Rev != inbox.Rev+1 {
 		t.Fatalf("inbox since: %+v", got)
+	}
+	if inbox.Order != nil {
+		t.Fatalf("a whole page carries an order: %v", inbox.Order)
 	}
 	got = r.page(t, "view=next&since="+url.QueryEscape(since(needs)))
 	if !got.Full || !slices.Contains(taskIDs(got.Tasks), "t-4") || len(got.Tasks) != len(needs.Tasks)+1 {
@@ -1452,5 +1456,44 @@ func TestRailFalseViewsServedWithRail(t *testing.T) {
 	}
 	if rail["home-stalled"] || rail["decide-answer"] || !rail["next"] || !rail["waiting"] {
 		t.Fatalf("rail = %v", rail)
+	}
+}
+
+// TestAPageSinceKeepsRemovedForClientsOlderThanTheOrder checks that a page since a position names the tasks
+// that left the view in removed beside the view's order, so a client older than the order, which drops only what
+// removed names, ends with the view's tasks.
+func TestAPageSinceKeepsRemovedForClientsOlderThanTheOrder(t *testing.T) {
+	t.Parallel()
+	r := newTasksRig(t, nil)
+	r.put(t, task.Task{ID: "t-a", State: "inbox", Category: task.CategoryInbox, Title: "a"},
+		task.Task{ID: "t-b", State: "inbox", Category: task.CategoryInbox, Title: "b"})
+	first := r.page(t, "view=inbox")
+	if !first.Full || len(first.Tasks) != 2 {
+		t.Fatalf("first page: full %v, tasks %v", first.Full, taskIDs(first.Tasks))
+	}
+	b, err := r.db.Tasks().Task(context.Background(), "t-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.State, b.Category, b.Updated = "done", task.CategoryDone, tasksNow.Add(time.Minute)
+	if err := r.db.Tasks().Apply(context.Background(), []task.Change{{Op: task.OpUpdate, Task: b}}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.page(t, url.Values{"view": {"inbox"}, "since": {tasksSince(first)}}.Encode())
+	if got.Full || !slices.Equal(got.Order, []string{"t-a"}) || !slices.Equal(got.Removed, []string{"t-b"}) {
+		t.Fatalf("the page since: full %v, order %v, removed %v", got.Full, got.Order, got.Removed)
+	}
+	held := map[string]bool{}
+	for _, e := range first.Tasks {
+		held[e.ID] = true
+	}
+	for _, id := range got.Removed {
+		delete(held, id)
+	}
+	for _, e := range got.Tasks {
+		held[e.ID] = true
+	}
+	if ids := slices.Sorted(maps.Keys(held)); !slices.Equal(ids, got.Order) {
+		t.Errorf("a client older than the order holds %v, want %v", ids, got.Order)
 	}
 }

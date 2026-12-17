@@ -65,10 +65,14 @@ const pendingRefs = `
 Give each item the ` + "`ref`" + ` "n1", "n2", ... in order. Set ` + "`mode`" + ` to "none" and ` + "`place`" + ` to {"context": "", "why": ""}. Leave ` + "`segments`" + ` and ` + "`links`" + ` empty.`
 
 // ExtractorPrompt fills tmpl for in exactly as extract.Prompt fills the
-// shipped template; "" is the shipped template itself.
-func ExtractorPrompt(tmpl string, in extract.Input) (string, error) {
+// shipped template, into its system part and its message; "" is the shipped
+// template itself.
+func ExtractorPrompt(tmpl string, in extract.Input) (system, prompt string, err error) {
 	if tmpl == "" {
 		return extract.Prompt(in)
+	}
+	if err := extract.CheckSplit(tmpl); err != nil {
+		return "", "", err
 	}
 	if !strings.Contains(tmpl, "{{LEDGER}}") {
 		tmpl += pendingRefs
@@ -79,7 +83,8 @@ func ExtractorPrompt(tmpl string, in extract.Input) (string, error) {
 	values["CONTEXTS"] = "(no context is offered: leave `place.context` empty)"
 	values["VOCABULARY"] = extract.VocabularyOf(in.Vocabulary)
 	values["CONVERSATION"] = extract.Render(in)
-	return fill(tmpl, values), nil
+	system, prompt = extract.SplitTemplate(tmpl)
+	return fill(system, values), fill(prompt, values), nil
 }
 
 // baseValues are the placeholders every stage shares, as extract.Prompt
@@ -195,9 +200,9 @@ func (r *runner) extractAsk(in extract.Input) host.Ask {
 func (r *runner) extractorStage(fr fixtureRun) stage {
 	s := r.stage(fr, r.o.Label, "ledger")
 	if r.o.Template != "" {
-		s.override = func(string) string {
-			p, _ := ExtractorPrompt(r.o.Template, fr.in)
-			return p
+		s.override = func() (string, string) {
+			system, p, _ := ExtractorPrompt(r.o.Template, fr.in)
+			return system, p
 		}
 	}
 	return s
@@ -216,12 +221,12 @@ func (r *runner) precheck(fr fixtureRun) error {
 
 // precheckLedger refuses when the cached ledger file was produced under another key.
 func (r *runner) precheckLedger(fr fixtureRun) error {
-	p, err := ExtractorPrompt(r.o.Template, fr.in)
+	system, p, err := ExtractorPrompt(r.o.Template, fr.in)
 	if err != nil {
 		return err
 	}
 	q := r.extractAsk(fr.in)
-	q.Prompt, q.Schema = p, r.o.Prompts.Schema()
+	q.System, q.Prompt, q.Schema = system, p, r.o.Prompts.Schema()
 	s := r.extractorStage(fr)
 	_, err = s.cached(s.key(q))
 	return err

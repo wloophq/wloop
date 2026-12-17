@@ -41,7 +41,10 @@ func ParseTier(s string) (Tier, error) {
 
 // Ask is a prompt for the host's agent.
 type Ask struct {
-	Tier   Tier
+	Tier Tier
+	// System is read before Prompt as the agent's system prompt, which its
+	// prompt cache keeps across calls that share it; "" is none.
+	System string
 	Prompt string
 	// Schema is the JSON schema the answer matches.
 	Schema string
@@ -58,7 +61,10 @@ type Answer struct {
 	// CostUSD is nil when the agent did not report it.
 	CostUSD  *float64
 	Duration time.Duration
-	Tokens   int64
+	// Tokens are what the call read and wrote apart from the prompt cache.
+	Tokens           int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
 }
 
 var (
@@ -88,7 +94,7 @@ func (b Broker) Ask(ctx context.Context, a Ask) (Answer, error) {
 	if a.MeterScope == "" {
 		a.MeterScope = src.CallOf(ctx).MeterScope
 	}
-	req := src.AskRequest{Prompt: a.Prompt, Tier: string(a.Tier), MaxCostUSD: a.MaxCostUSD, MeterScope: a.MeterScope}
+	req := src.AskRequest{System: a.System, Prompt: a.Prompt, Tier: string(a.Tier), MaxCostUSD: a.MaxCostUSD, MeterScope: a.MeterScope}
 	if a.Schema != "" {
 		req.Schema = json.RawMessage(a.Schema)
 	}
@@ -96,7 +102,8 @@ func (b Broker) Ask(ctx context.Context, a Ask) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{JSON: []byte(res.Text), Model: res.Model, CostUSD: res.CostUSD, Duration: res.Duration, Tokens: res.Tokens}, nil
+	return Answer{JSON: []byte(res.Text), Model: res.Model, CostUSD: res.CostUSD, Duration: res.Duration, Tokens: res.Tokens,
+		CacheReadTokens: res.CacheReadTokens, CacheWriteTokens: res.CacheWriteTokens}, nil
 }
 
 // Profile reads path in the plugin's profile layer.

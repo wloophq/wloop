@@ -170,9 +170,9 @@ func (f *fakeDaemon) TasksSince(_ context.Context, q client.TaskQuery, since api
 		return *p, nil
 	}
 	if since != (api.Since{}) {
-		return api.TasksPage{Epoch: "e1", Rev: uint64(f.taskReads), Tasks: []api.TaskView{}, Removed: []string{}, Counters: f.counters}, nil
+		return api.TasksPage{Epoch: "e1", Rev: uint64(f.taskReads), Tasks: []api.TaskView{}, Counters: f.counters}, nil
 	}
-	return api.TasksPage{Epoch: "e1", Rev: uint64(f.taskReads), Full: true, Tasks: slices.Clone(f.tasks[q.View]), Removed: []string{}, Counters: f.counters,
+	return api.TasksPage{Epoch: "e1", Rev: uint64(f.taskReads), Full: true, Tasks: slices.Clone(f.tasks[q.View]), Counters: f.counters,
 		Loading: f.loading}, nil
 }
 

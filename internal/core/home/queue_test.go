@@ -24,25 +24,30 @@ func queueWords() fakeWords {
 	return w
 }
 
-func TestQueueOldestFirstOneItemPerDecision(t *testing.T) {
+func TestQueueListsItsTasksInTheViewsOrderOneItemPerDecision(t *testing.T) {
 	a := task.Task{ID: "t-a", Title: "a"}
 	b := task.Task{ID: "t-b", Title: "b"}
 	question := func(id int64) *gate.Gate { return &gate.Gate{ID: id, Intents: []string{"answer", "dismiss"}} }
 	d := fakeDecisions{
-		"t-a": {{Kind: decision.Answer, Gate: question(1), Since: t0.Add(2 * time.Hour)}, {Kind: decision.Answer, Gate: question(2), Since: t0.Add(3 * time.Hour)}},
+		"t-a": {{Kind: decision.Answer, Gate: question(2), Since: t0.Add(3 * time.Hour)}, {Kind: decision.Answer, Gate: question(1), Since: t0.Add(2 * time.Hour)}},
 		"t-b": {{Kind: decision.Answer, Gate: question(3), Since: t0.Add(time.Hour)}, {Kind: decision.LastStep, Unit: unit.Unit{Provider: "alpha", Key: "x"}, Since: t0}},
 	}
-	s := home.Service{Lists: &fakeLists{sets: map[task.View][]task.Task{"decide-answer": {a, b}}}, Decisions: d, Words: queueWords()}
-	q, err := s.Queue(context.Background(), decision.Answer, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var gates []int64
-	for _, it := range q.Items {
-		gates = append(gates, it.Found.Gate.ID)
-	}
-	if !slices.Equal(gates, []int64{3, 1, 2}) {
-		t.Fatalf("gates in order %v, want [3 1 2]: one item per decision of the kind, the oldest first", gates)
+	for _, c := range []struct {
+		view []task.Task
+		want []int64
+	}{{[]task.Task{a, b}, []int64{1, 2, 3}}, {[]task.Task{b, a}, []int64{3, 1, 2}}} {
+		s := home.Service{Lists: &fakeLists{sets: map[task.View][]task.Task{"decide-answer": c.view}}, Decisions: d, Words: queueWords()}
+		q, err := s.Queue(context.Background(), decision.Answer, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gates []int64
+		for _, it := range q.Items {
+			gates = append(gates, it.Found.Gate.ID)
+		}
+		if !slices.Equal(gates, c.want) {
+			t.Errorf("gates in order %v, want %v: one item per decision of the kind, the tasks in the view's order, a task's oldest first", gates, c.want)
+		}
 	}
 }
 
@@ -156,5 +161,45 @@ func TestQueueItemWordsItsNounAsTheCountersDoAndCarriesItsKindsTone(t *testing.T
 	}
 	if want := []string{"alpha item/late", "item/late", "item/late"}; !slices.Equal(got, want) {
 		t.Fatalf("words %v, want %v: a plugin's noun for its units, the kind's for the rest", got, want)
+	}
+}
+
+// sortingLists sorts a queue's decisions by their own since alone, as a view sorted by task.decision_since does.
+type sortingLists struct {
+	fakeLists
+	views []task.View
+}
+
+func (s *sortingLists) SortDecisions(_ context.Context, view task.View, ts []task.Task, since []time.Time) ([]int, error) {
+	s.views = append(s.views, view)
+	order := make([]int, len(ts))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return since[a].Compare(since[b]) })
+	return order, nil
+}
+
+func TestAQueueOrdersItsDecisionsByTheirOwnSinceAsTheViewSorts(t *testing.T) {
+	x := task.Task{ID: "t-x"}
+	y := task.Task{ID: "t-y"}
+	draft := func(id int64, since time.Time) decision.Found {
+		return decision.Found{Kind: decision.SendDraft, Gate: &gate.Gate{ID: id, Status: gate.Open, Intents: []string{"send"}}, Since: since}
+	}
+	d := fakeDecisions{
+		"t-x": {{Kind: decision.Answer, Gate: &gate.Gate{ID: 1, Status: gate.Open}, Since: t0}, draft(2, t0.Add(10*24*time.Hour-time.Minute))},
+		"t-y": {draft(3, t0.Add(5*24*time.Hour))},
+	}
+	l := &sortingLists{fakeLists: fakeLists{sets: map[task.View][]task.Task{"decide-send-draft": {x, y}}}}
+	q, err := home.Service{Lists: l, Decisions: d, Words: queueWords()}.Queue(context.Background(), decision.SendDraft, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gates []int64
+	for _, it := range q.Items {
+		gates = append(gates, it.Found.Gate.ID)
+	}
+	if !slices.Equal(gates, []int64{3, 2}) || !slices.Equal(l.views, []task.View{"decide-send-draft"}) {
+		t.Errorf("drafts %v sorted in %v, want y's older draft before x's newer one, by the kind's view", gates, l.views)
 	}
 }

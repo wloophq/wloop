@@ -53,8 +53,8 @@ const itemOpen items.State = "open"
 //
 // Never changes the state, the parent or a property the user set, except to resolve, reopen and move as said.
 //
-// Due: items.Item.Deadline in RFC 3339 is taken as is; "YYYY-MM-DD" is 18:00 in now's location that day;
-// anything else is none.
+// Due: items.Item.Deadline in RFC 3339 is taken as is; "YYYY-MM-DD" is that day's midnight in now's location,
+// overdue once the day ends (OverdueFrom); anything else is none. Of several, the one overdue first.
 func Reconcile(f UnitFacts, its []items.Item, me Me, have []Task, st Rules, now time.Time) ([]Change, error) {
 	ownKey := f.Unit.String()
 	unitTask := st.UnitTask(f.Unit.Provider)
@@ -637,10 +637,11 @@ func refOf(f UnitFacts, it items.Item) ItemRef {
 	return ItemRef{Unit: u, Item: it.ID}
 }
 
+// deadline is the due of its's deadlines that turns overdue first.
 func deadline(its []items.Item, loc *time.Location) time.Time {
 	var d time.Time
 	for _, it := range its {
-		if t, ok := ParseDeadline(it.Deadline, loc); ok && (d.IsZero() || t.Before(d)) {
+		if t, ok := ParseDue(it.Deadline, loc); ok && (d.IsZero() || OverdueFrom(t, loc).Before(OverdueFrom(d, loc))) {
 			d = t
 		}
 	}

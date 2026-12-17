@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 type SplitScore struct {
@@ -28,32 +29,63 @@ type PassUsage struct {
 	TokensReported int   `json:"tokens_reported"`
 	Total          Usage `json:"total"`
 	Mean           Usage `json:"mean"`
+	// PerCall is the distribution of one call's cost.
+	PerCall Quantiles `json:"per_call_usd"`
 }
 
-// Usage is a pass's cost and tokens; the host's agent reports a call's
-// tokens as one total.
+// Usage is a pass's cost and tokens; Tokens are what the calls read and
+// wrote apart from the prompt cache.
 type Usage struct {
-	CostUSD float64 `json:"cost_usd"`
-	Tokens  float64 `json:"tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+	Tokens           float64 `json:"tokens"`
+	CacheReadTokens  float64 `json:"cache_read_tokens"`
+	CacheWriteTokens float64 `json:"cache_write_tokens"`
 }
 
-func (p *PassUsage) add(sc sidecar) {
-	p.Conversations++
-	p.Total.CostUSD += sc.CostUSD
-	if t := sc.Tokens; t > 0 {
-		p.TokensReported++
-		p.Total.Tokens += float64(t)
+// Quantiles are nearest-rank percentiles of a set of values, and its maximum.
+type Quantiles struct {
+	P50 float64 `json:"p50"`
+	P90 float64 `json:"p90"`
+	P99 float64 `json:"p99"`
+	Max float64 `json:"max"`
+}
+
+func usageOf(calls []Call) PassUsage {
+	p := PassUsage{Conversations: len(calls)}
+	costs := make([]float64, len(calls))
+	for i, c := range calls {
+		costs[i] = c.CostUSD
+		p.Total.CostUSD += c.CostUSD
+		if c.Tokens > 0 || c.CacheReadTokens > 0 || c.CacheWriteTokens > 0 {
+			p.TokensReported++
+			p.Total.Tokens += float64(c.Tokens)
+			p.Total.CacheReadTokens += float64(c.CacheReadTokens)
+			p.Total.CacheWriteTokens += float64(c.CacheWriteTokens)
+		}
 	}
-}
-
-func (p *PassUsage) settle() {
 	p.Total.CostUSD = round(p.Total.CostUSD, 4)
 	if p.Conversations > 0 {
 		p.Mean.CostUSD = round(p.Total.CostUSD/float64(p.Conversations), 4)
 	}
 	if n := float64(p.TokensReported); n > 0 {
 		p.Mean.Tokens = round(p.Total.Tokens/n, 1)
+		p.Mean.CacheReadTokens = round(p.Total.CacheReadTokens/n, 1)
+		p.Mean.CacheWriteTokens = round(p.Total.CacheWriteTokens/n, 1)
 	}
+	p.PerCall = quantiles(costs)
+	return p
+}
+
+func quantiles(vs []float64) Quantiles {
+	if len(vs) == 0 {
+		return Quantiles{}
+	}
+	vs = slices.Clone(vs)
+	slices.Sort(vs)
+	at := func(q float64) float64 {
+		return round(vs[max(int(math.Ceil(q*float64(len(vs))))-1, 0)], 4)
+	}
+	return Quantiles{P50: at(0.5), P90: at(0.9), P99: at(0.99), Max: round(vs[len(vs)-1], 4)}
 }
 
 // Score is by split, "dev" and "holdout".
@@ -120,7 +152,7 @@ func WriteScore(out, label string) (Score, error) {
 	for _, split := range []string{SplitDev, SplitHoldout} {
 		var (
 			js        []Judgment
-			extractor PassUsage
+			extractor []Call
 		)
 		expected, cost := 0, 0.0
 		for _, e := range m.Fixtures {
@@ -136,7 +168,7 @@ func WriteScore(out, label string) (Score, error) {
 				}
 				cost += sc.CostUSD
 				if p == ledger {
-					extractor.add(sc)
+					extractor = append(extractor, sc.Call)
 				}
 			}
 			var j Judgment
@@ -154,8 +186,7 @@ func WriteScore(out, label string) (Score, error) {
 		}
 		s := ScoreSplit(js, expected)
 		s.CostUSD = round(cost, 4)
-		extractor.settle()
-		s.Extractor = extractor
+		s.Extractor = usageOf(extractor)
 		score[split] = s
 	}
 	return score, writeJSON(filepath.Join(out, label, "score.json"), score)

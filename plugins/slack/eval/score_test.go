@@ -226,8 +226,8 @@ func TestExtractorTokenMeansSkipUnreportedCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, sc := range map[string]sidecar{
-		"a": {CostUSD: 0.03, Tokens: 1150},
-		"b": {CostUSD: 0.01},
+		"a": {Call: Call{CostUSD: 0.03, Tokens: 1150}},
+		"b": {Call: Call{CostUSD: 0.01}},
 	} {
 		if err := writeJSON(keyPath(filepath.Join(out, "x", "ledger", id+".json")), sc); err != nil {
 			t.Fatal(err)
@@ -238,8 +238,9 @@ func TestExtractorTokenMeansSkipUnreportedCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := PassUsage{Conversations: 2, TokensReported: 1,
-		Total: Usage{CostUSD: 0.04, Tokens: 1150},
-		Mean:  Usage{CostUSD: 0.02, Tokens: 1150}}
+		Total:   Usage{CostUSD: 0.04, Tokens: 1150},
+		Mean:    Usage{CostUSD: 0.02, Tokens: 1150},
+		PerCall: Quantiles{P50: 0.01, P90: 0.03, P99: 0.03, Max: 0.03}}
 	if got := s[SplitHoldout].Extractor; got != want {
 		t.Errorf("extractor usage %+v, want %+v", got, want)
 	}

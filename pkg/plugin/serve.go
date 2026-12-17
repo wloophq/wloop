@@ -139,7 +139,7 @@ func (s *lifecycleServer) Start(ctx context.Context, req *pb.StartRequest) (*pb.
 	if err != nil {
 		return nil, err
 	}
-	if err := impl.Start(ctx, StartRequest{StateDir: req.GetStateDir(), HostBroker: req.GetHostBroker()}); err != nil {
+	if err := impl.Start(ctx, StartRequest{StateDir: req.GetStateDir(), HostBroker: req.GetHostBroker(), HostFeatures: req.GetHostFeatures()}); err != nil {
 		return nil, toStatus(err)
 	}
 	return &pb.StartResponse{}, nil

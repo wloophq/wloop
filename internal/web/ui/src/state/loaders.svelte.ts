@@ -265,18 +265,35 @@ export async function loadFiltered(route: Pick<Hash, "q" | "area">): Promise<voi
   }
 }
 
+// placeByOrder is the list a page since a position leaves: the tasks order names, in its order, each the page's
+// when it holds one, else the one list holds; null when order is missing or names a task neither holds.
+function placeByOrder(list: J[], tasks: J[], order: string[] | undefined): J[] | null {
+  if (!order) return null;
+  const byID = new Map<string, J>(list.map((e) => [e.id, e]));
+  for (const e of tasks) byID.set(e.id, e);
+  const out: J[] = [];
+  for (const id of order) {
+    const e = byID.get(id);
+    if (!e) return null;
+    out.push(e);
+  }
+  return out;
+}
+
 // applyTasksPage folds a page into the list; a page of another query, epoch or a full page replaces it, an older
-// one is dropped. A changed task keeps its place and a new one comes last.
-export function applyTasksPage(key: string, page: J): void {
+// one is dropped. A page since a position puts the tasks in its order, the view's; false when it cannot, and the
+// caller must read the list whole.
+export function applyTasksPage(key: string, page: J): boolean {
   const cur = tasksState.page;
   const same = tasksState.key === key && cur && cur.epoch === page.epoch;
-  if (same && !page.full && page.rev < cur.rev) return;
+  if (same && !page.full && page.rev < cur.rev) return true;
   if (!same || page.full) {
     put(tasksState, "tasks", page.tasks || []);
     put(tasksState, "gates", page.gates || []);
   } else {
-    const gone = new Set<string>(page.removed || []);
-    put(tasksState, "tasks", mergeList(tasksState.tasks, page.tasks || [], gone, (e) => e.id));
+    const placed = placeByOrder(tasksState.tasks, page.tasks || [], page.order);
+    if (!placed) return false;
+    put(tasksState, "tasks", placed);
     if (page.gates) put(tasksState, "gates", page.gates);
   }
   tasksState.key = key;
@@ -284,6 +301,7 @@ export function applyTasksPage(key: string, page: J): void {
   tasksState.page = { epoch: page.epoch || "", rev: page.rev || 0 };
   tasksState.rev++;
   if (page.counters) put(tasksState, "counters", page.counters);
+  return true;
 }
 
 // readViews reads the catalog of the task views; false when it failed.
@@ -337,7 +355,10 @@ async function loadTaskList(route: Hash): Promise<void> {
   let page: J;
   try {
     page = await getJSON(tasksURL(route.view, route.area, route.ctx, since, units));
-    applyTasksPage(key, page);
+    if (!applyTasksPage(key, page)) {
+      page = await getJSON(tasksURL(route.view, route.area, route.ctx, "", []));
+      applyTasksPage(key, page);
+    }
     tasksState.units = tasksState.units.filter((u) => !units.includes(u));
     tasksState.error = "";
   } catch (err) {

@@ -14,7 +14,8 @@ import (
 
 // Version is the API this binary speaks, a major only. A client of another
 // major is refused; a change older clients can ignore, such as a new field,
-// keeps it.
+// keeps it. A field a newer one replaces stays filled for older clients until
+// the next major, as TasksPage.Removed beside TasksPage.Order.
 const Version = "1"
 
 const (

@@ -4,6 +4,7 @@ package home
 
 import (
 	"context"
+	"time"
 
 	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/domain/decision"
@@ -15,6 +16,14 @@ import (
 type Lists interface {
 	Sets(ctx context.Context, views []task.View, keep coretasks.Keep) (map[task.View][]task.Task, error)
 }
+
+// DecisionOrder is Lists that also orders a queue's decisions as their kind's view sorts tasks, decision i of task
+// ts[i] reading since[i], when it waits, as the task's decision since; the order is of indexes.
+type DecisionOrder interface {
+	SortDecisions(ctx context.Context, view task.View, ts []task.Task, since []time.Time) ([]int, error)
+}
+
+var _ DecisionOrder = (*coretasks.Service)(nil)
 
 // Decisions are the decisions a task waits on, as the profile maps its open gates and its units' states.
 type Decisions interface {

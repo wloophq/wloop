@@ -279,7 +279,8 @@
      },
      "deadline": {
       "type": "string",
-      "maxLength": 80
+      "maxLength": 40,
+      "description": "YYYY-MM-DD, or an RFC 3339 instant with seconds and offset when a time is given; empty when none."
      },
      "mode": {
       "type": "string",

@@ -260,8 +260,14 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		page.Tasks = append(page.Tasks, v)
 	}
-	for _, id := range p.Removed {
-		page.Removed = append(page.Removed, string(id))
+	if !p.Full {
+		page.Order = make([]string, 0, len(p.Order))
+		for _, id := range p.Order {
+			page.Order = append(page.Order, string(id))
+		}
+		for _, id := range p.Removed {
+			page.Removed = append(page.Removed, string(id))
+		}
 	}
 	gs, err := s.gatesIn(ctx, string(view))
 	if err != nil {

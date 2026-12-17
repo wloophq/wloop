@@ -9679,8 +9679,11 @@ func (*WakeJobResponse) Descriptor() ([]byte, []int) {
 }
 
 type AskRequest struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Prompt string                 `protobuf:"bytes,1,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// system is read before prompt as the agent's system prompt, which its
+	// prompt cache keeps across calls that share it; empty is none.
+	System string `protobuf:"bytes,6,opt,name=system,proto3" json:"system,omitempty"`
+	Prompt string `protobuf:"bytes,1,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	// schema is the JSON schema the answer must match; empty asks for text.
 	SchemaJson    []byte  `protobuf:"bytes,2,opt,name=schema_json,json=schemaJson,proto3" json:"schema_json,omitempty"`
 	Tier          string  `protobuf:"bytes,3,opt,name=tier,proto3" json:"tier,omitempty"`
@@ -9718,6 +9721,13 @@ func (x *AskRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use AskRequest.ProtoReflect.Descriptor instead.
 func (*AskRequest) Descriptor() ([]byte, []int) {
 	return file_wloop_source_v1_source_proto_rawDescGZIP(), []int{147}
+}
+
+func (x *AskRequest) GetSystem() string {
+	if x != nil {
+		return x.System
+	}
+	return ""
 }
 
 func (x *AskRequest) GetPrompt() string {
@@ -9760,11 +9770,14 @@ type AskResponse struct {
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	Model string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	// cost_usd is unset when the agent reported no cost.
-	CostUsd       *float64             `protobuf:"fixed64,3,opt,name=cost_usd,json=costUsd,proto3,oneof" json:"cost_usd,omitempty"`
-	Duration      *durationpb.Duration `protobuf:"bytes,4,opt,name=duration,proto3" json:"duration,omitempty"`
-	Tokens        int64                `protobuf:"varint,5,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CostUsd  *float64             `protobuf:"fixed64,3,opt,name=cost_usd,json=costUsd,proto3,oneof" json:"cost_usd,omitempty"`
+	Duration *durationpb.Duration `protobuf:"bytes,4,opt,name=duration,proto3" json:"duration,omitempty"`
+	// tokens are what the call read and wrote apart from the cache.
+	Tokens           int64 `protobuf:"varint,5,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	CacheReadTokens  int64 `protobuf:"varint,6,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64 `protobuf:"varint,7,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AskResponse) Reset() {
@@ -9828,6 +9841,20 @@ func (x *AskResponse) GetDuration() *durationpb.Duration {
 func (x *AskResponse) GetTokens() int64 {
 	if x != nil {
 		return x.Tokens
+	}
+	return 0
+}
+
+func (x *AskResponse) GetCacheReadTokens() int64 {
+	if x != nil {
+		return x.CacheReadTokens
+	}
+	return 0
+}
+
+func (x *AskResponse) GetCacheWriteTokens() int64 {
+	if x != nil {
+		return x.CacheWriteTokens
 	}
 	return 0
 }
@@ -11338,9 +11365,10 @@ const file_wloop_source_v1_source_proto_rawDesc = "" +
 	"\x0eWakeJobRequest\x12\x10\n" +
 	"\x03job\x18\x01 \x01(\tR\x03job\x12*\n" +
 	"\x02at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x11\n" +
-	"\x0fWakeJobResponse\"\x9c\x01\n" +
+	"\x0fWakeJobResponse\"\xb4\x01\n" +
 	"\n" +
 	"AskRequest\x12\x16\n" +
+	"\x06system\x18\x06 \x01(\tR\x06system\x12\x16\n" +
 	"\x06prompt\x18\x01 \x01(\tR\x06prompt\x12\x1f\n" +
 	"\vschema_json\x18\x02 \x01(\fR\n" +
 	"schemaJson\x12\x12\n" +
@@ -11348,13 +11376,15 @@ const file_wloop_source_v1_source_proto_rawDesc = "" +
 	"\fmax_cost_usd\x18\x04 \x01(\x01R\n" +
 	"maxCostUsd\x12\x1f\n" +
 	"\vmeter_scope\x18\x05 \x01(\tR\n" +
-	"meterScope\"\xb3\x01\n" +
+	"meterScope\"\x8d\x02\n" +
 	"\vAskResponse\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1e\n" +
 	"\bcost_usd\x18\x03 \x01(\x01H\x00R\acostUsd\x88\x01\x01\x125\n" +
 	"\bduration\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\bduration\x12\x16\n" +
-	"\x06tokens\x18\x05 \x01(\x03R\x06tokensB\v\n" +
+	"\x06tokens\x18\x05 \x01(\x03R\x06tokens\x12*\n" +
+	"\x11cache_read_tokens\x18\x06 \x01(\x03R\x0fcacheReadTokens\x12,\n" +
+	"\x12cache_write_tokens\x18\a \x01(\x03R\x10cacheWriteTokensB\v\n" +
 	"\t_cost_usd\"\xcd\x01\n" +
 	"\fMeterRequest\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x1a\n" +

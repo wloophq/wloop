@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -32,17 +33,30 @@ type Key struct {
 
 type sidecar struct {
 	Key
-	CostUSD float64 `json:"cost_usd"`
-	Model   string  `json:"model,omitempty"`
-	// Tokens are what the call read and wrote, 0 when the agent did not
-	// report them.
-	Tokens int64 `json:"tokens,omitempty"`
+	Call
+}
+
+// Call is what the call behind a stage file cost. Tokens are what it read
+// and wrote apart from the prompt cache; each count is 0 when the agent did
+// not report it.
+type Call struct {
+	CostUSD          float64 `json:"cost_usd"`
+	Model            string  `json:"model,omitempty"`
+	Tokens           int64   `json:"tokens,omitempty"`
+	CacheReadTokens  int64   `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64   `json:"cache_write_tokens,omitempty"`
 }
 
 func keyPath(path string) string { return strings.TrimSuffix(path, ".json") + ".key.json" }
 
-func promptSHA(prompt, schema string) string {
-	h := sha256.Sum256([]byte(prompt + "\x00" + schema))
+// promptSHA hashes a call's system part, length-prefixed, only when it has
+// one, so a call without one keeps the key it had before system parts.
+func promptSHA(system, prompt, schema string) string {
+	in := prompt + "\x00" + schema
+	if system != "" {
+		in = strconv.Itoa(len(system)) + ":" + system + in
+	}
+	h := sha256.Sum256([]byte(in))
 	return hex.EncodeToString(h[:])
 }
 
@@ -108,11 +122,12 @@ type stage struct {
 	path     string
 	language string
 	now      string
-	override func(string) string
+	// override, when set, gives the call's system part and prompt in place of the asked ones.
+	override func() (system, prompt string)
 }
 
 func (s stage) key(q host.Ask) Key {
-	return Key{Tier: string(q.Tier), Language: s.language, Now: s.now, PromptSHA: promptSHA(q.Prompt, q.Schema)}
+	return Key{Tier: string(q.Tier), Language: s.language, Now: s.now, PromptSHA: promptSHA(q.System, q.Prompt, q.Schema)}
 }
 
 // cached is the stage file when its key matches k, nil when there is none.
@@ -135,7 +150,7 @@ func (s stage) cached(k Key) ([]byte, error) {
 // writes the file with its key.
 func (s stage) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
 	if s.override != nil {
-		q.Prompt = s.override(q.Prompt)
+		q.System, q.Prompt = s.override()
 	}
 	k := s.key(q)
 	raw, err := s.cached(k)
@@ -164,7 +179,8 @@ func (s stage) Ask(ctx context.Context, q host.Ask) (host.Answer, error) {
 	if err := writeJSON(s.path, doc); err != nil {
 		return ans, err
 	}
-	return ans, writeJSON(keyPath(s.path), sidecar{Key: k, CostUSD: cost, Model: ans.Model, Tokens: ans.Tokens})
+	return ans, writeJSON(keyPath(s.path), sidecar{Key: k, Call: Call{CostUSD: cost, Model: ans.Model, Tokens: ans.Tokens,
+		CacheReadTokens: ans.CacheReadTokens, CacheWriteTokens: ans.CacheWriteTokens}})
 }
 
 // forget removes a stage file whose answer turned out unfit, so the next

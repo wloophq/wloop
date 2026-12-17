@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -103,8 +104,8 @@ func ownFact(name string) bool {
 		strings.HasPrefix(name, builtin.PropPrefix) || strings.HasPrefix(name, builtin.PropByPrefix)
 }
 
-// Paged says whether view id of def can be paged since a position: it reads only a task's own facts, and not
-// the time, so a write of the task is all that moves it in or out.
+// Paged says whether view id of def can be paged since a position: its when, group and sort read only a task's
+// own facts, and not the time, so a write of the task is all that moves it in, out or within the view's order.
 func Paged(def intentload.ViewsDef, id string) bool {
 	v, _ := def.View(id)
 	return OwnFacts(def, id) && (v.When == nil || !expr.ReadsNow(v.When))
@@ -117,7 +118,7 @@ func Sort(def intentload.ViewsDef, id string, ts []task.Task, facts func(task.Ta
 }
 
 // SortBy orders items, stably, by the facts view id of def sorts by, each item's facts as facts reads them; a
-// view with no sort keeps their order.
+// view with no sort keeps their order. An unset instant sorts after every set one, in either direction.
 func SortBy[T any](def intentload.ViewsDef, id string, items []T, facts func(T) (workflow.Facts, error)) error {
 	v, ok := def.View(id)
 	if !ok || len(v.Sort) == 0 {
@@ -137,7 +138,14 @@ func SortBy[T any](def intentload.ViewsDef, id string, items []T, facts func(T) 
 	}
 	slices.SortStableFunc(fs, func(a, b faced) int {
 		for _, k := range v.Sort {
-			c := compareFact(a.facts[k.Fact], b.facts[k.Fact])
+			x, y := a.facts[k.Fact], b.facts[k.Fact]
+			if ux, uy := unsetTime(x, y), unsetTime(y, x); ux != uy {
+				if ux {
+					return 1
+				}
+				return -1
+			}
+			c := compareFact(x, y)
 			if k.Desc {
 				c = -c
 			}
@@ -151,6 +159,15 @@ func SortBy[T any](def intentload.ViewsDef, id string, items []T, facts func(T) 
 		items[i] = f.item
 	}
 	return nil
+}
+
+// unsetTime says whether v is an unset instant: the zero time, or a missing value beside an instant.
+func unsetTime(v, other any) bool {
+	if t, ok := v.(time.Time); ok {
+		return t.IsZero()
+	}
+	_, instant := other.(time.Time)
+	return v == nil && instant
 }
 
 // compareFact orders two values of one fact: false before true, then by number, text, time or duration; a
@@ -224,6 +241,29 @@ func (l Lens) Eval(ctx context.Context, view string, t task.Task) (bool, error) 
 // Sort orders a view's tasks as the profile sorts it.
 func (l Lens) Sort(ctx context.Context, view string, ts []task.Task) error {
 	return Sort(l.Loaded().Views, view, ts, func(t task.Task) (workflow.Facts, error) { return l.facts(ctx, view, t) })
+}
+
+// SortDecisions is the order, as indexes, of the decisions of a queue drawn as view's rows, the decision i of
+// task ts[i] waiting since since[i]: as the view sorts tasks, each reading its own decision's since as
+// task.decision_since, ties in their order.
+func (l Lens) SortDecisions(ctx context.Context, view string, ts []task.Task, since []time.Time) ([]int, error) {
+	order := make([]int, len(ts))
+	for i := range order {
+		order[i] = i
+	}
+	err := SortBy(l.Loaded().Views, view, order, func(i int) (workflow.Facts, error) {
+		f, err := l.facts(ctx, view, ts[i])
+		if err != nil {
+			return nil, err
+		}
+		f = maps.Clone(f)
+		if f == nil {
+			f = workflow.Facts{}
+		}
+		f["task.decision_since"] = since[i]
+		return f, nil
+	})
+	return order, err
 }
 
 // held is l.Held, else what t's facts say of its open gates, its decisions and its running turns.

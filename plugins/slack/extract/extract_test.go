@@ -99,30 +99,82 @@ func extractScripted(t *testing.T, in Input, name string) Result {
 	return r
 }
 
-var placeholders = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{NOW}}", "{{LANGUAGE}}", "{{LEDGER}}", "{{CITED}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
+// The system part holds what every call of one viewer shares, so the agent's prompt cache keeps it; the
+// message holds what each call fills in.
+var (
+	systemPlaceholders  = []string{"{{VIEWER_ID}}", "{{VIEWER_NAME}}", "{{LANGUAGE}}"}
+	messagePlaceholders = []string{"{{NOW}}", "{{LEDGER}}", "{{CITED}}", "{{VOCABULARY}}", "{{CONTEXTS}}", "{{CONVERSATION}}"}
+)
 
 func TestPromptPlaceholders(t *testing.T) {
-	for _, p := range placeholders {
-		if n := strings.Count(promptTemplate, p); n != 1 {
-			t.Errorf("%s appears %d times in the template", p, n)
+	if n := strings.Count(promptTemplate, SystemEnd); n != 1 {
+		t.Fatalf("%s appears %d times in the template", SystemEnd, n)
+	}
+	system, message := SplitTemplate(promptTemplate)
+	for _, p := range systemPlaceholders {
+		if strings.Count(system, p) != 1 || strings.Contains(message, p) {
+			t.Errorf("%s: want it once, in the system part", p)
+		}
+	}
+	for _, p := range messagePlaceholders {
+		if strings.Count(message, p) != 1 || strings.Contains(system, p) {
+			t.Errorf("%s: want it once, in the message", p)
 		}
 	}
 	if n := len(strings.Fields(promptTemplate)); n > MaxPromptWords {
 		t.Errorf("the template has %d words, over %d", n, MaxPromptWords)
 	}
 	in := loadInput(t)
-	in.Messages[0].Text += " {{NOW}}"
-	got, err := Prompt(in)
+	in.Messages[0].Text += " {{NOW}} " + SystemEnd
+	gotSystem, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(got, "{{") != 1 {
-		t.Errorf("a placeholder is left in the prompt:\n%s", got)
+	if strings.Count(got, "{{") != 2 || strings.Contains(gotSystem, "{{") {
+		t.Errorf("a placeholder is left in the prompt:\n%s\n%s", gotSystem, got)
 	}
-	for _, want := range []string{"Ann (user id U0000000001", "2023-11-15 09:00 BRT", "every text field in English", "- widget", "- docs"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the prompt lacks %q", want)
+	for _, want := range []string{"Ann (user id U0000000001", "every text field in English"} {
+		if !strings.Contains(gotSystem, want) {
+			t.Errorf("the system part lacks %q", want)
 		}
+	}
+	for _, want := range []string{"2023-11-15 09:00 BRT", "- widget", "- docs", "ts=1700000000.000100"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the message lacks %q", want)
+		}
+	}
+}
+
+func TestTheSystemPartIsTheSameForEveryCallOfAViewer(t *testing.T) {
+	first := loadInput(t)
+	second := loadInput(t)
+	second.Now = second.Now.Add(26 * time.Hour)
+	second.Messages = second.Messages[:1]
+	second.Ledger, second.Brief, second.Contexts, second.Vocabulary = nil, "", nil, "domain:billing"
+	a, am, err := Prompt(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, bm, err := Prompt(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == "" || a != b {
+		t.Errorf("the system part differs between two calls of one viewer:\n%s\n---\n%s", a, b)
+	}
+	if am == bm {
+		t.Error("two different calls got the same message")
+	}
+}
+
+func TestATemplateWithoutTheSplitIsAllMessage(t *testing.T) {
+	system, message := SplitTemplate("rules\n{{CONVERSATION}}")
+	if system != "" || message != "rules\n{{CONVERSATION}}" {
+		t.Errorf("system %q, message %q", system, message)
+	}
+	system, message = SplitTemplate("rules\n\n" + SystemEnd + "\n\n{{CONVERSATION}}\n")
+	if system != "rules" || message != "{{CONVERSATION}}" {
+		t.Errorf("system %q, message %q", system, message)
 	}
 }
 
@@ -133,7 +185,7 @@ func TestTheLedgerRendersPeopleAsTheConversationDoes(t *testing.T) {
 		Assignees: []items.Person{{Key: "group:S0000000001", Name: "@team-a"}, {Key: "group:S0000000002", Name: slack.UnknownGroup}},
 		WaitingOn: []items.Person{{Key: "group:Plataforma Billing", Name: "Plataforma Billing"}, {Key: "slack:U0000000002", Name: "U0000000002"}},
 		Options:   []items.Option{{Label: "on", ArguedBy: []items.Person{{Key: "slack:U0000000001", Name: "Ann"}}}}}}
-	got, err := Prompt(in)
+	_, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +233,7 @@ func TestPromptHoldsNoRealData(t *testing.T) {
 
 func TestLedgerRendersRealIDs(t *testing.T) {
 	in := loadInput(t)
-	got, err := Prompt(in)
+	_, got, err := Prompt(in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,6 +352,9 @@ func TestSchemaRoundTrip(t *testing.T) {
 	if ans.Model != "scripted" || len(a.asks) != 1 || a.asks[0].Schema != Schema() || a.asks[0].MaxCostUSD != 0.1 || !strings.Contains(a.asks[0].Prompt, "ts=1700000000.000100") {
 		t.Errorf("the ask was %+v", a.asks)
 	}
+	if system, _, _ := Prompt(in); a.asks[0].System != system || !strings.Contains(system, "Answer only with the JSON") || strings.Contains(a.asks[0].Prompt, "Answer only with the JSON") {
+		t.Errorf("the ask's system part is %q, want the template's rules apart from the message", a.asks[0].System)
+	}
 	if r.Verdict != "waits_on_viewer" || !r.StartedByViewer || len(r.Items) != 3 || len(r.Links) != 1 {
 		t.Fatalf("result = %+v", r)
 	}
@@ -348,6 +403,72 @@ func TestUnfitAnswers(t *testing.T) {
 	}
 }
 
+func TestADeadlineIsADateOrAnInstant(t *testing.T) {
+	in := loadInput(t)
+	good := string(answer(t, "answer.json"))
+	deadline := `"options": [], "deadline": "", "mode": "session"`
+	for value, want := range map[string]string{
+		"":                          "",
+		"2023-11-17":                "2023-11-17",
+		"2023-11-17T16:00:00-03:00": "2023-11-17T16:00:00-03:00",
+		"2023-11-17T19:00:00Z":      "2023-11-17T19:00:00Z",
+		"Friday 11/17":              "",
+		"2023-11-17 16:00":          "",
+		"2023-11-17T16:00-03:00":    "",
+		"11/17, due in two days":    "",
+	} {
+		body := strings.Replace(good, deadline, `"options": [], "deadline": "`+value+`", "mode": "session"`, 1)
+		r, _, err := Extract(context.Background(), &scripted{answers: [][]byte{[]byte(body)}}, host.Ask{}, in)
+		switch {
+		case err != nil:
+			t.Errorf("%q: %v", value, err)
+		case r.Items[2].Deadline != want:
+			t.Errorf("%q: the item's deadline is %q, want %q", value, r.Items[2].Deadline, want)
+		}
+	}
+}
+
+func TestTheSchemaLeavesADeadlinesFormToDecode(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Items struct {
+				Items struct {
+					Properties map[string]map[string]any `json:"properties"`
+				} `json:"items"`
+			} `json:"items"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(Schema()), &s); err != nil {
+		t.Fatal(err)
+	}
+	d := s.Properties.Items.Items.Properties["deadline"]
+	if _, ok := d["pattern"]; ok || d["description"] == nil {
+		t.Errorf("deadline = %v, want a description and no pattern, so an off-form deadline costs no retry", d)
+	}
+}
+
+func TestALedgerDeadlineOffTheFormReadsAsContext(t *testing.T) {
+	in := loadInput(t)
+	in.Ledger[0].Deadline, in.Ledger[0].Context = "10/23 4pm, due tomorrow", "waits on QA"
+	in.Ledger[1].Deadline = "2023-11-17"
+	_, got, err := Prompt(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"context: waits on QA; deadline 10/23 4pm, due tomorrow", "; deadline: 2023-11-17"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the prompt lacks %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "deadline: 10/23") {
+		t.Errorf("the ledger gives an off-form deadline as a deadline:\n%s", got)
+	}
+	in.Ledger[0].Context = ""
+	if _, got, _ = Prompt(in); !strings.Contains(got, "context: deadline 10/23 4pm, due tomorrow") {
+		t.Errorf("an item with no context lacks the deadline's text:\n%s", got)
+	}
+}
+
 func TestAskErrorPassesThrough(t *testing.T) {
 	_, _, err := Extract(context.Background(), &scripted{}, host.Ask{}, loadInput(t))
 	if err == nil || errors.Is(err, host.ErrUnfit) {
@@ -374,6 +495,23 @@ func BenchmarkExtractAndOps(b *testing.B) {
 		}
 		if _, _, err := Ops(in, r, "T0001", parseTarget); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestATemplateThatPutsACallsTextInTheSystemPartIsRefused(t *testing.T) {
+	for _, p := range messagePlaceholders {
+		tmpl := "rules " + p + "\n" + SystemEnd + "\n{{CONVERSATION}}"
+		if _, err := NewPrompts(tmpl, briefSchema, citedBlock); err == nil || !strings.Contains(err.Error(), p) {
+			t.Errorf("%s above the split: err = %v", p, err)
+		}
+	}
+	if _, err := NewPrompts("rules\n"+SystemEnd+"\nmore\n"+SystemEnd+"\n{{CONVERSATION}}", briefSchema, citedBlock); err == nil {
+		t.Error("a template with two splits was loaded")
+	}
+	for _, ok := range []string{"rules {{VIEWER_NAME}}\n" + SystemEnd + "\n{{NOW}} {{CONVERSATION}}", "rules {{NOW}} {{CONVERSATION}}"} {
+		if _, err := NewPrompts(ok, briefSchema, citedBlock); err != nil {
+			t.Errorf("%q: %v", ok, err)
 		}
 	}
 }

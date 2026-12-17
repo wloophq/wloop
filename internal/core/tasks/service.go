@@ -53,6 +53,9 @@ type Deps struct {
 	ViewEval ViewEval
 	// ViewSort orders a view's tasks as the profile sorts it; nil keeps their base order.
 	ViewSort ViewSort
+	// DecisionSort orders a decision queue's items as the profile sorts their view (SortDecisions); nil keeps
+	// their order.
+	DecisionSort DecisionSort
 	// Activity is told each task Sync finds asleep with a person's activity on its unit since the user saw it,
 	// for a wake on activity; nil: none is told.
 	Activity func(ctx context.Context, id task.ID) error

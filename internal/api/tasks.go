@@ -509,13 +509,20 @@ type RunnerState struct {
 
 // TasksPage is a page of a view; a view over gates lists Gates and no Tasks.
 type TasksPage struct {
-	Epoch    string     `json:"epoch"`
-	Rev      uint64     `json:"rev"`
-	Full     bool       `json:"full"`
-	Tasks    []TaskView `json:"tasks"`
-	Gates    []GateView `json:"gates,omitempty"`
-	Removed  []string   `json:"removed"`
-	Counters Counters   `json:"counters"`
+	Epoch string     `json:"epoch"`
+	Rev   uint64     `json:"rev"`
+	Full  bool       `json:"full"`
+	Tasks []TaskView `json:"tasks"`
+	Gates []GateView `json:"gates,omitempty"`
+	// Order, on a page that is not Full, are the ids of every task in the view, in its order: a client keeps the
+	// tasks it holds and those of Tasks that Order names, in Order's order, and reads the list whole when Order
+	// names one it holds nowhere.
+	Order []string `json:"order,omitzero"`
+	// Removed, on a page that is not Full, are the ids of the tasks written since the position, or holding a
+	// named unit, that left the view: what a client older than Order drops. It stays for those clients until
+	// the next major Version.
+	Removed  []string `json:"removed"`
+	Counters Counters `json:"counters"`
 	// Loading are the plugins whose units are not all reported yet.
 	Loading []Loading `json:"loading,omitempty"`
 	// Specs is the version of GET /api/views; a client holding another reads them again.

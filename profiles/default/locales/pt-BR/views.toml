@@ -125,6 +125,12 @@ label = "mais de 4 semanas"
 [facets.gates]
 label = "Decisões abertas"
 
+[facets.overdue]
+label = "Atrasada"
+
+[facets.overdue.values]
+yes = "atrasada"
+
 [facets.signal]
 label = "Sinais"
 

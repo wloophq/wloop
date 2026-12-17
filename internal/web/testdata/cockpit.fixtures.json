@@ -3919,7 +3919,7 @@
     "label": "Needs you",
     "summary": "What waits on you, one decision at a time: questions first, then drafts to send, plans, steps and the rest.",
     "empty": "Nothing needs you.",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "queue"
@@ -3930,7 +3930,7 @@
     "summary": "Your tasks whose next step is yours, with nothing waiting on a decision.",
     "empty": "No next action of yours.",
     "when": "task.owed_by == 'me' \u0026\u0026 task.category in ['ready', 'active', 'waiting'] \u0026\u0026 size(task.decisions) == 0",
-    "sort": "-task.sequential_next",
+    "sort": "task.prop.due, -task.sequential_next",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -3941,6 +3941,7 @@
     "summary": "What nobody has clarified yet; once clarified, a task leaves for good.",
     "empty": "Inbox zero: everything is clarified.",
     "when": "task.category == 'inbox'",
+    "sort": "task.prop.due",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -3951,6 +3952,7 @@
     "summary": "The tasks you marked to focus on.",
     "empty": "Nothing in focus: mark a task to focus on it.",
     "when": "task.prop.focus == 'on' \u0026\u0026 !(task.category in ['done', 'dropped'])",
+    "sort": "task.prop.due",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -3961,7 +3963,7 @@
     "summary": "Your next steps that take half an hour or less.",
     "empty": "Nothing of yours fits in half an hour.",
     "when": "task.owed_by == 'me' \u0026\u0026 task.category in ['ready', 'active'] \u0026\u0026 task.prop.size \u003e duration('0s') \u0026\u0026 task.prop.size \u003c= duration('30m')",
-    "sort": "task.prop.size",
+    "sort": "task.prop.due, task.prop.size",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4105,7 +4107,7 @@
     "summary": "Tasks with a question or a post that waits for your answer.",
     "empty": "Nothing in Agent questions right now.",
     "when": "'answer' in task.decisions",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4116,7 +4118,7 @@
     "summary": "Tasks with a plan that waits for your approval.",
     "empty": "Nothing in Plans to approve right now.",
     "when": "'approve-plan' in task.decisions",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4127,7 +4129,7 @@
     "summary": "Tasks with a draft that waits for you to send it.",
     "empty": "Nothing in Drafts to send right now.",
     "when": "'send-draft' in task.decisions",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4138,7 +4140,7 @@
     "summary": "Tasks with a step that waits for your review.",
     "empty": "Nothing in Steps to review right now.",
     "when": "'review-step' in task.decisions",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4149,7 +4151,7 @@
     "summary": "Your tasks whose work only waits for its last step at its source.",
     "empty": "Nothing in Last steps right now.",
     "when": "'last-step' in task.decisions \u0026\u0026 task.owed_by == 'me'",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4160,7 +4162,7 @@
     "summary": "Your tasks that wait for you to pick who takes them next.",
     "empty": "Nothing in Pick someone right now.",
     "when": "'pick-someone' in task.decisions \u0026\u0026 task.owed_by == 'me'",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4171,7 +4173,7 @@
     "summary": "Tasks with a proposal or a request that waits for you to act.",
     "empty": "Nothing in To act on right now.",
     "when": "'act' in task.decisions",
-    "sort": "task.decision_since",
+    "sort": "task.prop.due, task.decision_since",
     "over": "tasks",
     "rail": false,
     "layout": "list"
@@ -4401,6 +4403,21 @@
     "group": true,
     "sort": "text",
     "menu": true
+   },
+   {
+    "id": "overdue",
+    "label": "Overdue",
+    "provider": "",
+    "fact": "task.overdue",
+    "group": true,
+    "labels": {
+     "yes": "overdue"
+    },
+    "menu": true,
+    "show": "flag",
+    "show_only": [
+     "yes"
+    ]
    },
    {
     "id": "signal",
