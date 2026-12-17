@@ -449,6 +449,9 @@ func mergeSnapshot(out *wsdomain.Snapshot, name string, snap *wsdomain.Snapshot)
 	}
 	for _, p := range snap.Panes {
 		p.Manager = name
+		if p.Process.Handle != "" {
+			p.Process.Manager = name
+		}
 		out.Panes = append(out.Panes, p)
 	}
 	for _, t := range snap.Terminals {

@@ -12,7 +12,7 @@ description: The daemon, its clients, the ports to the outside tools, and the ru
 | You | tasks, answers, guidance, holds, review and take-over requests | tasks and their gates (questions, drafts, rounds to run), counts, notifications, the cockpit |
 | GitHub | pull requests, reviews, checks and the rate budget, read over its API with the token of `gh` | the comments of drafts you approved, posted by the GitHub plugin |
 | Agents (Claude Code) | turn records and hook events | instructions; they publish reviews, push and reply on GitHub under your name |
-| Orca | the workspace list, terminals, agent activity, card placement | workspaces created, linked, renamed and removed; sessions started, woken and typed into; board writes |
+| Orca | the workspace list, terminals, chats, agent activity, card placement | workspaces created, linked, renamed and removed; sessions started, woken and typed into; board writes |
 | Claude Desktop | the sessions it runs and their processes, the worktrees it made for the sessions not archived | sessions imported, woken and typed into; worktrees under a root {{name}} owns; the app's own worktrees removed when you remove their workspace |
 | macOS | | the LaunchAgents, the app bundle, notifications |
 
@@ -34,7 +34,7 @@ The same binary is every piece:
 - **the CLI**, the **terminal client** (`tui`) and the **menu bar** (`app`), which call the API over the socket;
 - **the web cockpit**, which calls the same API over HTTP;
 - **the agent hooks** (`hook session-start`, `hook stop`, `hook prompt`), which call the agent side of the API with a 2-second budget and never block an agent by failing;
-- **agent sessions**, which call `turn_end`, `task_post`, `task_read` and the Slack tools over MCP, identified by the `X-Loop-Session` header, never by a tool argument. The registration's `headersHelper`, `{{command}} hook mcp-headers`, runs in the session's environment and sets the header to the process handle a manager put there (`ORCA_TERMINAL_HANDLE` in Orca, `CLAUDE_CODE_HOST_SESSION_ID` in Claude Desktop), and `X-Loop-Manager` to that manager; the daemon resolves the handle to the session. A handle no session took yet, such as a Claude Desktop session outside the loop's worktrees, becomes a session of its own on its first tool call when it names an enabled manager. A `${VAR}` header would not do: Claude Desktop sends it empty.
+- **agent sessions**, which call `turn_end`, `task_post`, `task_read` and the Slack tools over MCP, identified by the `X-Loop-Session` header, never by a tool argument. The registration's `headersHelper`, `{{command}} hook mcp-headers`, runs in the session's environment and sets the header to the process handle a manager put there (`ORCA_TERMINAL_HANDLE` in an Orca terminal, `ORCA_AGENT_SESSION_ID` in an Orca chat, `CLAUDE_CODE_HOST_SESSION_ID` in Claude Desktop), and `X-Loop-Manager` to that manager; the daemon resolves the handle to the session. A handle no session took yet, such as a Claude Desktop session outside the loop's worktrees, becomes a session of its own on its first tool call when it names an enabled manager. A `${VAR}` header would not do: Claude Desktop sends it empty.
 
 The daemon also spawns headless agent calls (the brief, headless turns, the Slack extraction, profile dry runs); those are its children, not clients.
 

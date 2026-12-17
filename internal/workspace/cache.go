@@ -358,7 +358,7 @@ func movedIDs[T any](old, cur []T, key func(T) string, same func(a, b T) bool) [
 
 func samePane(a, b wsdomain.Pane) bool {
 	return a.WorkspaceID == b.WorkspaceID && a.Pane == b.Pane && a.State == b.State &&
-		a.StateSince.Equal(b.StateSince) && a.UserActive == b.UserActive
+		a.StateSince.Equal(b.StateSince) && a.UserActive == b.UserActive && sameTerminal(a.Process, b.Process)
 }
 
 func sameTerminal(a, b wsdomain.Terminal) bool {

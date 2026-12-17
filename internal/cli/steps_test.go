@@ -448,6 +448,32 @@ func TestARemovalReadsTheAgentTerminalsFromTheSnapshot(t *testing.T) {
 	}
 }
 
+func TestARemovalRefusesAnAgentInNoTerminal(t *testing.T) {
+	t.Parallel()
+	te := newTestEnv(t, &fake.Manager{})
+	te.reg.withoutMCP("chat-9")
+	snap := &wsdomain.Snapshot{TerminalScope: wsdomain.Scope{Complete: true}, Panes: []wsdomain.Pane{{WorkspaceID: "ws1", Pane: "chat-9", State: dturn.AgentDone,
+		Process: wsdomain.Terminal{Handle: "chat-9", WorkspaceID: "ws1", Agent: "claude", Usable: true}}}}
+	var read wsdomain.Part
+	g := turnsGuard{e: te.Env, snap: partsSnapshot{staticSnapshot{snap}, &read}}
+	if why, err := g.Refusal(context.Background(), "ws1"); err != nil || why != "session chat-9: no session chat-9" {
+		t.Fatalf("refusal %q %v", why, err)
+	}
+	if read&wsdomain.PartPanes == 0 {
+		t.Fatal("the guard never read the panes, which carry the process")
+	}
+}
+
+type partsSnapshot struct {
+	staticSnapshot
+	read *wsdomain.Part
+}
+
+func (s partsSnapshot) Read(ctx context.Context, want wsdomain.Part) (*wsdomain.Snapshot, error) {
+	*s.read |= want
+	return s.staticSnapshot.Read(ctx, want)
+}
+
 func TestARemovalRefusesWhileTheTerminalsAreNotAllListed(t *testing.T) {
 	t.Parallel()
 	te := newTestEnv(t, &fake.Manager{})

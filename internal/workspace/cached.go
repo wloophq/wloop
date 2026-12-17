@@ -98,10 +98,10 @@ func (c *Cached) AgentActivity(ctx context.Context) (map[string]wsdomain.Activit
 	return s.Activity(), nil
 }
 
-// LiveAgentSession is the usable terminal of the agent that printed last; an empty
+// LiveAgentSession is the usable process of the agent that printed last; an empty
 // kind matches any agent.
 func (c *Cached) LiveAgentSession(ctx context.Context, workspaceID, agent string) (Session, bool, error) {
-	s, err := c.Cache.Read(ctx, wsdomain.PartTerminals)
+	s, err := c.Cache.Read(ctx, wsdomain.PartPanes|wsdomain.PartTerminals)
 	if err != nil {
 		return Session{}, false, err
 	}

@@ -31,14 +31,14 @@ description: The words the code, the configuration, the facts and these pages us
   - **dormant**: it has no process, and its manager can wake it;
   - **closed**: its worktree is gone, its transcript is gone, you closed it in its manager (archiving it in Claude Desktop), or `session.close` closed it on purpose.
 - **Process**: a live run of a session. A session has at most one process at a time; waking a dormant session starts a new one.
-- **Handle**: the manager's runtime address of a process, such as an Orca terminal handle. A handle reaches a process; it never identifies a session, since the next process of the same session has another one.
+- **Handle**: the manager's runtime address of a process, such as an Orca terminal handle or the address of an Orca chat. A handle reaches a process; it never identifies a session, since the next process of the same session has another one.
 - **Managed session**: a session the loop started for a turn (`session.managed`). A session you started yourself is manual, and cleanup only offers to close it.
 - **Hooks**: the three commands `install` adds to each Claude Code home. SessionStart registers the session, Stop holds a stop that owes a record, and UserPromptSubmit notes when you type. See [The hooks](/concepts/turns/#the-hooks).
 
 ## Managers
 
 - **Manager**: an app that hosts worktrees and the sessions in them. It declares the agents it hosts and its capabilities.
-  - **Orca** hosts any agent, in terminals, and has a board.
+  - **Orca** hosts any agent, in terminals, and has a board. It also runs agents in its chat view, with no terminal: a **chat** you open there is a session like any other, which {{name}} types into, focuses and closes. The sessions {{name}} starts run in terminals.
   - **Claude Desktop** hosts `claude` alone and has no board.
 - **Workspace**: a worktree in the custody of one manager, its **owner**. {{name}}'s store records the custody of each worktree and the units a worktree stands for, such as the pull request it reviews. When two managers list the same worktree, it belongs to the one that created it, else to the one custody names, else to the one with a live agent there, else to the first of `workspace_managers`.
 - **Review workspace** and **author workspace**: the two roles of a pull request's workspace. A review workspace is named with `plugins.github.review_prefix` (`REVIEW <branch>`) and reviews someone else's pull request; any other name is an author workspace, for a pull request you develop. See [Workspaces and board columns](/concepts/board/).

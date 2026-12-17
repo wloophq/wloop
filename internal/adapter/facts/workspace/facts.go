@@ -263,7 +263,7 @@ func answered(book turn.Book, t turn.Turn) bool {
 // its agents.
 func agentActivity(snap *workspace.Snapshot, w workspace.Workspace) time.Time {
 	var at time.Time
-	for _, t := range snap.Terminals {
+	for _, t := range snap.Processes() {
 		if t.Manager == w.Manager && t.WorkspaceID == w.ID {
 			at = latest(at, t.LastOutput)
 		}

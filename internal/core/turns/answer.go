@@ -377,10 +377,17 @@ func (s *Service) route(ctx context.Context, q turn.Turn, stopped, posted bool) 
 	if err != nil || !ok {
 		return resume, err
 	}
-	if sess.WorkspaceID == "" || !sess.ClosedAt.IsZero() {
+	if !sess.ClosedAt.IsZero() {
 		return resume, nil
 	}
 	s.refresh()
+	if sess.WorkspaceID == "" {
+		c, err := s.Sessions.Census(ctx)
+		if err != nil || c.Sessions[sess.ID] == "" {
+			return resume, nil
+		}
+		sess.WorkspaceID = c.Sessions[sess.ID]
+	}
 	terms, err := s.Sessions.Terminals(ctx, sess.WorkspaceID)
 	if err != nil {
 		return resume, nil

@@ -286,3 +286,20 @@ func TestQueuedAnswerTransientErrorRetries(t *testing.T) {
 		t.Fatalf("attempts %d, routes %v", rec.attempts, routes(t, store))
 	}
 }
+
+func TestAnAnswerReachesASessionThatNamedNoWorkspace(t *testing.T) {
+	s, store, reg, sess, _ := busyAsked(t)
+	cur, _, _ := reg.Session(context.Background(), "term_1")
+	cur.WorkspaceID = ""
+	reg.Put(cur)
+	queue(t, s, "publish it")
+	idle := working
+	idle.State = turn.AgentDone
+	sess.SetAgents(idle)
+	if err := sweep(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if typed := sess.Typed(); len(typed) != 1 || typed[0].Handle != "term_1" || routes(t, store)[0] != turn.Typed {
+		t.Fatalf("typed %+v, routes %v", typed, routes(t, store))
+	}
+}

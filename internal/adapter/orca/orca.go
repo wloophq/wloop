@@ -107,8 +107,12 @@ func (a *Adapter) WatchAgents(ctx context.Context, note func(units []unit.Unit))
 	})
 }
 
+// processParts are the listings the processes come from: the terminals, and the
+// panes for the chats, which run in none.
+const processParts = wsdomain.PartPanes | wsdomain.PartTerminals
+
 func (a *Adapter) Processes(ctx context.Context, workspaceID string) ([]turns.Process, error) {
-	s, err := a.cache.Read(ctx, wsdomain.PartTerminals)
+	s, err := a.cache.Read(ctx, processParts)
 	if err != nil {
 		return nil, err
 	}
@@ -144,19 +148,28 @@ func agentsOf(s *wsdomain.Snapshot) []turns.AgentObservation {
 	var out []turns.AgentObservation
 	for _, p := range s.Panes {
 		if p.Agent() {
-			out = append(out, turns.AgentObservation{WorkspaceID: p.WorkspaceID, Pane: p.Pane, TerminalKey: tabOf(p.Pane), State: p.State, StateSince: p.StateSince, LastMessage: p.LastMessage, UserActive: p.UserActive})
+			out = append(out, turns.AgentObservation{WorkspaceID: p.WorkspaceID, Pane: p.Pane, TerminalKey: keyOf(p), State: p.State, StateSince: p.StateSince, LastMessage: p.LastMessage, UserActive: p.UserActive})
 		}
 	}
 	return out
 }
 
 func (a *Adapter) Census(ctx context.Context) (turns.ProcessCensus, error) {
-	s, err := a.cache.Read(ctx, wsdomain.PartTerminals)
+	s, err := a.cache.Read(ctx, processParts)
 	if err != nil {
 		return turns.ProcessCensus{}, err
 	}
+	at := s.ReadAt[wsdomain.PartTerminals]
+	if panes := s.ReadAt[wsdomain.PartPanes]; panes.Before(at) {
+		at = panes
+	}
 	c := turns.ProcessCensus{Handles: make(map[string]string, len(s.Terminals)), Complete: s.TerminalScope.Complete,
-		RuntimeID: s.TerminalScope.RuntimeID, Epoch: s.TerminalScope.Epoch, At: s.ReadAt[wsdomain.PartTerminals], Orphans: map[string]time.Time{}}
+		RuntimeID: s.TerminalScope.RuntimeID, Epoch: s.TerminalScope.Epoch, At: at, Orphans: map[string]time.Time{}}
+	for _, p := range s.Panes {
+		if p.Process.Handle != "" {
+			c.Handles[p.Process.Handle] = p.WorkspaceID
+		}
+	}
 	for _, t := range s.Terminals {
 		c.Handles[t.Handle] = t.WorkspaceID
 		c.Shown = c.Shown || !t.Orphaned
@@ -167,7 +180,16 @@ func (a *Adapter) Census(ctx context.Context) (turns.ProcessCensus, error) {
 	return c, nil
 }
 
-func (a *Adapter) Refresh() { a.cache.Refresh(wsdomain.PartPanes | wsdomain.PartTerminals) }
+func (a *Adapter) Refresh() { a.cache.Refresh(processParts) }
+
+// keyOf matches a pane to its process's key: the key itself for a chat, the
+// tab id that starts the pane key for a terminal.
+func keyOf(p wsdomain.Pane) string {
+	if p.Process.Handle != "" {
+		return p.Process.TabID
+	}
+	return tabOf(p.Pane)
+}
 
 // tabOf is the tab id an Orca pane key "<tab-id>:<leaf-id>" starts with.
 func tabOf(pane string) string {
@@ -184,7 +206,7 @@ func (a *Adapter) Type(ctx context.Context, handle, line string) (bool, error) {
 }
 
 func (a *Adapter) Close(ctx context.Context, handle string) error {
-	defer a.cache.Invalidate(wsdomain.PartPanes | wsdomain.PartTerminals)
+	defer a.cache.Invalidate(processParts)
 	return a.m.CloseTerminal(ctx, handle)
 }
 

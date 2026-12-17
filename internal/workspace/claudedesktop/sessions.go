@@ -192,7 +192,7 @@ func (m *Manager) mint(ctx context.Context, dir, uuid, from, model, name string)
 // the mint a child of it, or run it in another home than Desktop's.
 var mintVars = []string{"CLAUDE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
 	"CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT", HandleVar,
-	"ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY", "ORCA_WORKTREE_ID"}
+	"ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_AGENT_SESSION_ID"}
 
 func mintEnv(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
