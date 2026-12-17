@@ -7,7 +7,8 @@ import { FLOAT_ARM_MS, FLOAT_PEEK_LINGER_MS, FLOAT_PEEK_MS, floatDeps, floatLoad
 import { flushSync } from "svelte";
 import { notice, tasksState } from "../../state/store.svelte";
 import { draftGate, pendingDraft, reviewDraft, taskCatalog } from "../../testing/gates";
-import { FakeDaemon } from "../../testing/fakedaemon";
+import { FakeDaemon, Reply } from "../../testing/fakedaemon";
+import { net } from "../../state/api";
 import { resetStore } from "../../testing/reset.svelte";
 import { settle } from "../../testing/settle";
 import Agents from "./Agents.svelte";
@@ -852,4 +853,84 @@ test("a panel closed under a held handle ends the drag and keeps the size it had
   floatState().resized();
   await settle();
   expect([drawn(c), chosen()]).toEqual([["600px", ""], []]);
+});
+
+const LOADING = "Loading the queue...";
+const heading = (c: Element) => c.querySelector(".fl-head h2")!.textContent;
+const body = (c: Element) => c.querySelector(".fl-body")!.textContent!.trim();
+
+// heldQueue holds every answer of the queue until the test releases them.
+const heldQueue = () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  new FakeDaemon({ "/api/queue": () => held.then(() => served), "/api/turns/live": () => new Reply(503, { error: "busy" }) });
+  return release;
+};
+
+test.each([
+  ["an empty queue", [] as J[], "Nothing waits on you"],
+  ["a queue", [item(1)], "1 wait on you"],
+])("until the first read answers the panel says the queue is loading, then draws %s and reports its size again", async (_name, items, title) => {
+  served = { title: "Needs you", items };
+  const release = heldQueue();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const h = this.textContent!.includes(LOADING) ? 100 : 240;
+    return { width: 460, height: h, x: 0, y: 0, top: 0, left: 0, right: 460, bottom: h, toJSON: () => ({}) } as DOMRect;
+  });
+  const c = render(FloatPanel).container;
+  floatState().show("panel");
+  const reading = floatLoad();
+  await settle();
+  expect([heading(c), body(c)]).toEqual([LOADING, LOADING]);
+  expect(sizes().at(-1)).toMatchObject({ h: 100, mode: "panel" });
+  release();
+  await reading;
+  await settle();
+  expect(heading(c)).toBe(title);
+  expect(c.querySelector(".fl-clear") !== null).toBe(!items.length);
+  expect(body(c)).not.toContain(LOADING);
+  expect(sizes().at(-1)).toMatchObject({ h: 240, mode: "panel" });
+});
+
+test("a filter the host keeps counts nothing until the first read answers", async () => {
+  heldQueue();
+  const c = render(FloatPanel).container;
+  floatState().show("panel", { filter: { q: "@work", kinds: [] } });
+  await settle();
+  expect([heading(c), body(c)]).toEqual([LOADING, LOADING]);
+});
+
+test("a first read that fails says so, in the title too, instead of loading or an empty queue", async () => {
+  new FakeDaemon({ "/api/queue": () => new Reply(503, { error: "busy" }), "/api/turns/live": () => turns() });
+  const c = render(FloatPanel).container;
+  floatState().show("panel");
+  await floatLoad();
+  await settle();
+  expect([heading(c), body(c)]).toEqual(["Could not read the queue.", "Could not read the queue."]);
+  net.fetch = () => Promise.reject(new TypeError("refused"));
+  await floatLoad();
+  await settle();
+  expect([heading(c), body(c)]).toEqual(["Offline", "The daemon is not answering."]);
+});
+
+test("a daemon lost after the queue was read titles the panel offline, never an empty queue", async () => {
+  await floatLoad();
+  const c = render(FloatPanel).container;
+  floatState().show("panel", { filter: { q: "", kinds: [] } });
+  net.fetch = () => Promise.reject(new TypeError("refused"));
+  await floatLoad();
+  await settle();
+  expect(heading(c)).toBe("Offline");
+});
+
+test("a later read keeps the queue on screen until it answers", async () => {
+  await floatLoad();
+  const c = render(FloatPanel).container;
+  floatState().show("panel");
+  await settle();
+  heldQueue();
+  void floatLoad();
+  await settle();
+  expect(heading(c)).toBe("1 wait on you");
+  expect(c.querySelectorAll(".fl-queue > li")).toHaveLength(1);
 });

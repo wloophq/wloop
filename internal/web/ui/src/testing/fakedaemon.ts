@@ -45,7 +45,7 @@ export class FakeDaemon {
       status = page.status;
       page = page.body;
     }
-    const body = page;
+    const body = await page;
     return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
   }
 }
