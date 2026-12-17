@@ -434,12 +434,24 @@ func (s *Service) Stale(ctx context.Context, d draft.Draft) (bool, error) {
 // or does not answer before ctx ends leaves it unknown. It serves every reader but the checks that refuse a
 // stale draft: a draft's card, its gate's options and a turn's instructions.
 func (s *Service) Staleness(ctx context.Context, d draft.Draft) (stale, known bool) {
+	if r, ok := s.Bases.(Recent); ok {
+		return s.stalenessBy(ctx, d, r.Recent)
+	}
+	return s.stalenessBy(ctx, d, s.liveBasis)
+}
+
+// KnownStaleness is Staleness for a page of many drafts: it never waits for a read when Bases keep recent ones
+// (Recent), and leaves a draft whose basis no read answered yet unknown, its read started.
+func (s *Service) KnownStaleness(ctx context.Context, d draft.Draft) (stale, known bool) {
+	if r, ok := s.Bases.(Recent); ok {
+		return s.stalenessBy(ctx, d, r.Known)
+	}
+	return s.Staleness(ctx, d)
+}
+
+func (s *Service) stalenessBy(ctx context.Context, d draft.Draft, read func(context.Context, unit.ProviderID, unit.Unit, string) (string, error)) (stale, known bool) {
 	if d.Cause == draft.CauseStale {
 		return true, true
-	}
-	read := s.liveBasis
-	if r, ok := s.Bases.(Recent); ok {
-		read = r.Recent
 	}
 	stale, err := s.staleBy(ctx, d, read)
 	return stale, err == nil

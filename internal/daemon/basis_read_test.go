@@ -7,12 +7,14 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/wloophq/wloop/internal/api"
 	"github.com/wloophq/wloop/internal/core/outbox"
 	"github.com/wloophq/wloop/internal/core/outbox/outboxtest"
 	"github.com/wloophq/wloop/internal/domain/draft"
+	"github.com/wloophq/wloop/internal/domain/task"
 	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
@@ -140,4 +142,55 @@ func TestAnUnansweredBasisReadLeavesStaleUnknown(t *testing.T) {
 	if v := servedDrafts(t, r2)[int64(ds2[0].ID)]; v.Stale || !v.StaleUnknown {
 		t.Errorf("after a failed read: stale %v unknown %v, want unknown", v.Stale, v.StaleUnknown)
 	}
+}
+
+// TestTheQueueNeverWaitsForALiveBasis serves the queue and its view at once while every live basis read is held, each
+// draft's staleness unknown, starts one read a unit, and serves what they answered next.
+func TestTheQueueNeverWaitsForALiveBasis(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		bases := &gatedBases{release: make(chan struct{})}
+		r, ds := basisRig(t, bases, func(b string) { bases.set(func(g *gatedBases) { g.live = b }) }, "c1", "c1")
+		r.put(t, task.Task{ID: "t-0000000000000007", State: "next", Category: task.CategoryReady, Title: "the pull request", Units: []unit.Unit{r7u}})
+		bases.set(func(g *gatedBases) { g.live, g.hold, g.calls = "c2", true, 0 })
+		page := func() []api.Draft {
+			t.Helper()
+			start := time.Now()
+			var q api.Queue
+			if code := get(t, r.s, api.QueueAllPath, &q); code != 200 {
+				t.Fatalf("GET %s: %d", api.QueueAllPath, code)
+			}
+			get(t, r.s, api.TasksPath+"?view=needs-you", nil)
+			if took := time.Since(start); took != 0 {
+				t.Errorf("the queue and its view waited %v for a held basis read", took)
+			}
+			var out []api.Draft
+			for _, it := range q.Items {
+				var d api.Draft
+				if err := json.Unmarshal(it.Gate.Subject, &d); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, d)
+			}
+			if len(out) != len(ds) {
+				t.Fatalf("%d drafts in the queue, want %d", len(out), len(ds))
+			}
+			return out
+		}
+		for _, d := range page() {
+			if d.Stale || !d.StaleUnknown {
+				t.Errorf("draft %d while its basis is read: stale %v unknown %v, want unknown", d.ID, d.Stale, d.StaleUnknown)
+			}
+		}
+		close(bases.release)
+		synctest.Wait()
+		for _, d := range page() {
+			if !d.Stale || d.StaleUnknown {
+				t.Errorf("draft %d once its basis was read: stale %v unknown %v, want stale", d.ID, d.Stale, d.StaleUnknown)
+			}
+		}
+		if bases.calls != 1 {
+			t.Errorf("%d live reads for four pages of two drafts of one unit, want 1", bases.calls)
+		}
+	})
 }

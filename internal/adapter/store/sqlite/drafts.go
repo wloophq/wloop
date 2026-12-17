@@ -191,7 +191,8 @@ func (s draftStore) Get(ctx context.Context, id draft.ID) (draft.Draft, error) {
 	return d, err
 }
 
-func (s draftStore) List(ctx context.Context, f outbox.Filter) ([]draft.Draft, error) {
+// draftsListSQL is the query of the drafts f takes, the newest first.
+func draftsListSQL(f outbox.Filter) (string, []any) {
 	var where []string
 	var args []any
 	if len(f.IDs) > 0 {
@@ -199,8 +200,12 @@ func (s draftStore) List(ctx context.Context, f outbox.Filter) ([]draft.Draft, e
 		where, args = append(where, `id IN (SELECT value FROM json_each(?))`), append(args, string(list))
 	}
 	if len(f.States) > 0 {
-		list, _ := json.Marshal(f.States)
-		where, args = append(where, `state IN (SELECT value FROM json_each(?))`), append(args, string(list))
+		// One parameter a state: over a subquery the planner, which cannot tell how few rows it matches, scans every
+		// draft in id order instead of searching drafts_state.
+		where = append(where, `state IN (?`+strings.Repeat(`, ?`, len(f.States)-1)+`)`)
+		for _, st := range f.States {
+			args = append(args, string(st))
+		}
 	}
 	if f.Unit != nil {
 		where, args = append(where, `provider = ? AND unit_key = ?`), append(args, string(f.Unit.Provider), f.Unit.Key)
@@ -214,7 +219,12 @@ func (s draftStore) List(ctx context.Context, f outbox.Filter) ([]draft.Draft, e
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, ` AND `)
 	}
-	rows, err := s.db.R().QueryContext(ctx, q+draftOrder, args...)
+	return q + draftOrder, args
+}
+
+func (s draftStore) List(ctx context.Context, f outbox.Filter) ([]draft.Draft, error) {
+	q, args := draftsListSQL(f)
+	rows, err := s.db.R().QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

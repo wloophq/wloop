@@ -211,3 +211,68 @@ func TestRecentBasesLetGoOfKeysNoLongerServed(t *testing.T) {
 		reads.Wait()
 	})
 }
+
+// TestAKnownBasisNeverWaits tells a caller what the last read answered, or that none did, while the read it starts is
+// on its way, and tells Moved once that read answers something else than the callers were told.
+func TestAKnownBasisNeverWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &switchBases{live: "c1", hold: true, release: make(chan struct{})}
+		clock := &fakeClock{now: t0}
+		var reads sync.WaitGroup
+		defer reads.Wait()
+		var moved []unit.Unit
+		b := &RecentBases{Bases: s, Clock: clock, Fresh: 30 * time.Second, ReadTimeout: 10 * time.Second, Reads: &reads,
+			Moved: func(u unit.Unit) { moved = append(moved, u) }}
+		ctx := context.Background()
+		known := func(when, want string, wantKnown bool, wantMoved int) {
+			t.Helper()
+			start := time.Now()
+			got, err := b.Known(ctx, pull.Provider, pull, "review")
+			if waited := time.Since(start); waited != 0 {
+				t.Errorf("%s: Known waited %v", when, waited)
+			}
+			if got != want || (err == nil) != wantKnown || !wantKnown && !errors.Is(err, ErrBasisUnread) {
+				t.Errorf("%s: Known = %q, %v, want %q known %v", when, got, err, want, wantKnown)
+			}
+			synctest.Wait()
+			if len(moved) != wantMoved {
+				t.Errorf("%s: %d moves told, want %d", when, len(moved), wantMoved)
+			}
+		}
+		known("no read answered", "", false, 0)
+		known("its read is on its way", "", false, 0)
+		close(s.release)
+		synctest.Wait()
+		known("the read answered", "c1", true, 1)
+		clock.now = clock.now.Add(30 * time.Second)
+		known("a new read answers the same", "c1", true, 1)
+		s.set(func(s *switchBases) { s.live = "c2" })
+		clock.now = clock.now.Add(30 * time.Second)
+		known("a new read answers another", "c1", true, 2)
+		known("after it", "c2", true, 2)
+		clock.now = clock.now.Add(time.Hour)
+		known("long after the last answer", "", false, 3)
+		known("once read again", "c2", true, 3)
+	})
+}
+
+// TestAFailedBasisReadMovesNothing tells no move for a read that leaves the basis as unknown as it was.
+func TestAFailedBasisReadMovesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &switchBases{err: errors.New("no answer")}
+		var reads sync.WaitGroup
+		defer reads.Wait()
+		moves := 0
+		b := &RecentBases{Bases: s, Clock: &fakeClock{now: t0}, Fresh: 30 * time.Second, ReadTimeout: 10 * time.Second, Reads: &reads,
+			Moved: func(unit.Unit) { moves++ }}
+		for range 2 {
+			if _, err := b.Known(context.Background(), pull.Provider, pull, "review"); err == nil {
+				t.Error("Known after a failed read, want unknown")
+			}
+			synctest.Wait()
+		}
+		if moves != 0 {
+			t.Errorf("%d moves told, want none", moves)
+		}
+	})
+}

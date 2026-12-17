@@ -17,6 +17,7 @@ import (
 	"github.com/wloophq/wloop/internal/api"
 	"github.com/wloophq/wloop/internal/core/gates"
 	"github.com/wloophq/wloop/internal/core/outbox"
+	coretasks "github.com/wloophq/wloop/internal/core/tasks"
 	"github.com/wloophq/wloop/internal/domain/draft"
 	"github.com/wloophq/wloop/internal/domain/gate"
 	"github.com/wloophq/wloop/internal/domain/task"
@@ -83,12 +84,16 @@ func (s *Server) byRuleText(d draft.Draft, rule, where string) string {
 }
 
 // stale is whether held draft d's unit moved past its basis, and known whether that could be told
-// (outbox.Service.Staleness), waited for only until the page's lookup deadline. An unknown staleness offers the
-// approval: approving and sending re-check the basis live.
+// (outbox.Service.Staleness), waited for only until the page's lookup deadline. The queue and the task views, which
+// show the drafts of many units, do not wait: the read's answer moves the unit's tasks, so clients read them again.
+// An unknown staleness offers the approval: approving and sending re-check the basis live.
 func (s *Server) stale(ctx context.Context, d draft.Draft) (stale, known bool) {
 	o := s.deps.Outbox
 	if o == nil {
 		return false, false
+	}
+	if coretasks.InPage(ctx) {
+		return o.KnownStaleness(ctx, d)
 	}
 	by := time.Now().Add(s.whereTimeout())
 	if page, ok := ctx.Value(whereByKey{}).(time.Time); ok && page.Before(by) {

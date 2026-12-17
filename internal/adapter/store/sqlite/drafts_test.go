@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -53,8 +54,8 @@ func init() {
 		},
 	)
 	hotPlans = append(hotPlans,
-		hotPlan{name: "drafts in a state", query: draftSelect + ` WHERE state IN (SELECT value FROM json_each(?))` + draftOrder, args: 1,
-			want: []string{"drafts_state (state=?)"}, tempSort: "USE TEMP B-TREE FOR ORDER BY"},
+		draftsListPlan("drafts in a state", outbox.Filter{States: []draft.State{draft.Failed}}, "drafts_state (state=?)", ""),
+		draftsListPlan("drafts in some states", outbox.Filter{States: []draft.State{draft.Held, draft.Failed}}, "drafts_state (state=?)", "USE TEMP B-TREE FOR ORDER BY"),
 		hotPlan{name: "drafts by id", query: draftSelect + ` WHERE id IN (SELECT value FROM json_each(?))` + draftOrder, args: 1,
 			want: []string{"SEARCH drafts USING INTEGER PRIMARY KEY (rowid=?)"}},
 		hotPlan{name: "drafts of a task", query: draftSelect + ` WHERE task = ?` + draftOrder, args: 1,
@@ -66,6 +67,39 @@ func init() {
 		hotPlan{name: "drafts of a workflow on a unit", query: draftSelect + ` WHERE workflow = ? AND provider = ? AND unit_key = ?` + draftOrder, args: 3,
 			want: []string{"drafts_workflow (workflow=? AND provider=? AND unit_key=?)"}},
 	)
+}
+
+func draftsListPlan(name string, f outbox.Filter, want, tempSort string) hotPlan {
+	query, args := draftsListSQL(f)
+	return hotPlan{name: name, query: query, args: len(args), want: []string{want}, tempSort: tempSort}
+}
+
+// A store whose drafts nearly all ended keeps reading the few of a state by its index once it is analyzed: the
+// planner's statistics, which a new store has none of, must not turn the list into a scan of every draft.
+func TestDraftsInAStateAreSearchedInAnAnalyzedStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, _ := openTemp(t)
+	if _, err := db.Write(ctx, func(tx *Tx) error {
+		if _, err := tx.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+			INSERT INTO drafts (provider, unit_key, task, kind, origin_kind, state, text, created_at, updated_at)
+			SELECT 'slack', 'T1/C1/' || (i % 60), 't-' || (i % 90), 'nudge', 'auto',
+				CASE WHEN i % 1000 = 0 THEN 'held' WHEN i % 50 = 0 THEN 'sent' ELSE 'dropped' END,
+				hex(zeroblob(400)), '2026-10-22T12:00:00Z', '2026-10-22T12:00:00Z' FROM n`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `ANALYZE`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, states := range [][]draft.State{{draft.Failed}, {draft.Held}, {draft.Held, draft.Failed}, {draft.Held, draft.Queued, draft.Sending, draft.Failed}} {
+		query, args := draftsListSQL(outbox.Filter{States: states})
+		plan := queryPlan(t, db, query, args...)
+		if !strings.Contains(plan, "SEARCH drafts USING INDEX drafts_state (state=?)") {
+			t.Errorf("drafts in %v:\n%s\nwant a search by state", states, plan)
+		}
+	}
 }
 
 func sampleDraft(u unit.Unit, at time.Time) draft.Draft {
