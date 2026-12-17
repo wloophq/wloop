@@ -55,6 +55,9 @@ func (e Exec) Run(ctx context.Context, args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("orca %s: %s: %w", strings.Join(args, " "), msg, cerr)
+		}
 		return nil, fmt.Errorf("orca %s: %s", strings.Join(args, " "), msg)
 	}
 	return stdout.Bytes(), nil
@@ -113,6 +116,8 @@ type orcaError struct {
 	args []string
 	code string
 	msg  string
+	// request is the id of the request whose outcome Orca may not know, "" for none.
+	request string
 }
 
 // Detail is Orca's own message, without the command.
@@ -129,7 +134,7 @@ func decode(raw []byte, out any, args []string) (string, error) {
 		return "", fmt.Errorf("orca %s: unexpected output: %.200s", strings.Join(args, " "), raw)
 	}
 	if !env.OK {
-		return env.Meta.RuntimeID, &orcaError{args: args, code: errorCode(env.Error), msg: errorText(env.Error)}
+		return env.Meta.RuntimeID, &orcaError{args: args, code: errorCode(env.Error), msg: errorText(env.Error), request: errorRequest(env.Error)}
 	}
 	if out == nil {
 		return env.Meta.RuntimeID, nil
@@ -146,6 +151,16 @@ func errorCode(raw json.RawMessage) string {
 	}
 	_ = json.Unmarshal(raw, &e)
 	return e.Code
+}
+
+func errorRequest(raw json.RawMessage) string {
+	var e struct {
+		Data struct {
+			Request string `json:"orchestrationRequestId"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &e)
+	return e.Data.Request
 }
 
 func errorText(raw json.RawMessage) string {
@@ -481,7 +496,7 @@ func (m *Manager) Rename(ctx context.Context, id, displayName string) error {
 }
 
 func (m *Manager) AgentActivity(ctx context.Context) (map[string]wsdomain.Activity, error) {
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -490,8 +505,9 @@ func (m *Manager) AgentActivity(ctx context.Context) (map[string]wsdomain.Activi
 
 // Panes lists every agent of every worktree from one worktree.ps, plus a bare pane for
 // the worktree open in the app when no agent runs there. A chat's pane is its handle and
-// carries its process.
-func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, error) {
+// carries its process, with no title: a title says the loop started the process, and it
+// starts no chat.
+func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, wsdomain.Scope, error) {
 	var res struct {
 		Worktrees []struct {
 			WorktreeID string `json:"worktreeId"`
@@ -500,19 +516,22 @@ func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, error) {
 				PaneKey              string `json:"paneKey"`
 				Address              string `json:"address"`
 				AgentType            string `json:"agentType"`
-				ConversationName     string `json:"conversationName"`
 				State                string `json:"state"`
 				StateStartedAt       int64  `json:"stateStartedAt"`
 				UpdatedAt            int64  `json:"updatedAt"`
 				LastAssistantMessage string `json:"lastAssistantMessage"`
 			} `json:"agents"`
 		} `json:"worktrees"`
+		coverage
 	}
-	if err := m.do(ctx, &res, worktreePsOp()); err != nil {
-		return nil, err
+	runtimeID, err := m.doMeta(ctx, &res, worktreePsOp())
+	if err != nil {
+		return nil, wsdomain.Scope{}, err
 	}
+	scope := res.scope(runtimeID)
 	var out []wsdomain.Pane
 	for _, w := range res.Worktrees {
+		scope.Workspaces = append(scope.Workspaces, w.WorktreeID)
 		if len(w.Agents) == 0 && w.IsActive {
 			out = append(out, wsdomain.Pane{WorkspaceID: w.WorktreeID, UserActive: true})
 		}
@@ -522,15 +541,15 @@ func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, error) {
 			if a.StateStartedAt != 0 {
 				p.StateSince = time.UnixMilli(a.StateStartedAt)
 			}
-			if _, chat := chatID(a.Address); chat {
-				p.Pane = a.Address
-				p.Process = wsdomain.Terminal{Handle: a.Address, WorkspaceID: w.WorktreeID, TabID: a.Address, Title: a.ConversationName,
+			if chat := chatHandle(a.PaneKey, a.Address); chat != "" {
+				p.Pane = chat
+				p.Process = wsdomain.Terminal{Handle: chat, WorkspaceID: w.WorktreeID, TabID: chat,
 					Agent: a.AgentType, LastOutput: unixMilli(a.UpdatedAt), Usable: true}
 			}
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return out, scope, nil
 }
 
 type terminalRow struct {
@@ -566,7 +585,7 @@ func (m *Manager) processes(ctx context.Context, workspaceID string) ([]wsdomain
 	if err := m.do(ctx, &res, terminalListOp(workspaceID)); err != nil {
 		return nil, err
 	}
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -643,7 +662,7 @@ type Agent struct {
 }
 
 func (m *Manager) Agents(ctx context.Context) ([]Agent, error) {
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		return nil, err
 	}

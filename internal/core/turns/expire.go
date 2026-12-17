@@ -2,6 +2,8 @@ package turns
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/wloophq/wloop/internal/domain/turn"
@@ -87,9 +89,10 @@ func (s *Service) orphanAfter() time.Duration {
 // Census reads every manager's census and marks the active sessions whose
 // manager's complete census misses their process, and those it lists
 // orphaned; it changes nothing but waking a dormant session whose process is
-// listed again in a window of its app. ProcessGone then names the ones missed
-// by two censuses at least FastJob apart, and OrphanDurable the orphans proven
-// durable. A manager that cannot list completely marks none of its sessions.
+// listed again in a window of its app, and a closed one started again since.
+// ProcessGone then names the ones missed by two censuses at least FastJob
+// apart, and OrphanDurable the orphans proven durable. A manager that cannot
+// list completely marks none of its sessions.
 func (s *Service) Census(ctx context.Context) error {
 	c, err := s.Sessions.Census(ctx)
 	if err != nil {
@@ -108,10 +111,13 @@ func (s *Service) Census(ctx context.Context) error {
 		p, listed := c.Processes[sess.ID]
 		_, orphan := c.Orphans[sess.ID]
 		if sess.State() == turn.SessionDormant && listed && !orphan {
-			if err := s.Woken(ctx, sess.ID, p.Manager, p.Handle); err != nil {
+			if err := s.relisted(ctx, sess, p); err != nil {
 				return err
 			}
 		}
+	}
+	if err := s.reopen(ctx, c, open); err != nil {
+		return err
 	}
 
 	s.mu.Lock()
@@ -122,7 +128,7 @@ func (s *Service) Census(ctx context.Context) error {
 	orphans := map[string]orphanMark{}
 	for _, sess := range open {
 		runtime := c.RuntimeOf(sess.Manager)
-		if !c.CompleteOf(sess.Manager) || runtime == "" {
+		if !c.Covers(sess) || runtime == "" {
 			if m, ok := s.goneSeen[sess.ID]; ok && sess.State() == turn.SessionActive {
 				marks[sess.ID], gone[sess.ID] = m, s.gone[sess.ID]
 			}
@@ -159,6 +165,32 @@ func (s *Service) Census(ctx context.Context) error {
 		gone[h] = true
 	}
 	s.gone = gone
+	return nil
+}
+
+// reopen wakes the closed sessions whose process c lists in a window and that
+// started again after they closed: a chat keeps its handle, so the one you open
+// again is the session that closed.
+func (s *Service) reopen(ctx context.Context, c Census, open []turn.Session) error {
+	isOpen := make(map[string]bool, len(open))
+	for _, sess := range open {
+		isOpen[sess.ID] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(c.Processes)) {
+		if _, orphan := c.Orphans[id]; orphan || isOpen[id] {
+			continue
+		}
+		sess, ok, err := s.Registry.Session(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !ok || sess.ClosedAt.IsZero() || !sess.StartedAt.After(sess.ClosedAt) {
+			continue
+		}
+		if err := s.relisted(ctx, sess, c.Processes[id]); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

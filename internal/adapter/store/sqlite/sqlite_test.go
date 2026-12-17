@@ -40,7 +40,7 @@ var golden = []string{
 	"round_days: day, total",
 	"round_state: provider, unit_key, sent_at, agent_home",
 	"session_handles: session_id, manager, handle, runtime, from_at, to_at",
-	"sessions: session_id, manager, agent, pane, agent_session, workspace_id, worktree, home, managed, started_at, mcp_at, idle_since, closed_at, typed_at, typed_line, user_prompt_at, prompt_seen_at, provider, unit_key",
+	"sessions: session_id, manager, agent, pane, agent_session, workspace_id, worktree, home, managed, started_at, mcp_at, idle_since, closed_at, typed_at, typed_line, user_prompt_at, prompt_seen_at, provider, unit_key, typed_taken_at",
 	"task_aliases: old_id, new_id",
 	"task_items: task_id, provider, unit_key, item, resolved",
 	"task_position: only, epoch, rev",

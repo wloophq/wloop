@@ -272,12 +272,12 @@ func (m *Manager) Workspaces(ctx context.Context) (_ []wsdomain.Workspace, _ wsd
 
 // Panes lists one pane per state in Activity. An entry without States gives one pane
 // that keeps its Waiting or Busy, else a bare pane when the workspace is open.
-func (m *Manager) Panes(ctx context.Context) (_ []wsdomain.Pane, err error) {
+func (m *Manager) Panes(ctx context.Context) (_ []wsdomain.Pane, _ wsdomain.Scope, err error) {
 	defer func() { sample(ctx, "Panes", err) }()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Unreachable != nil {
-		return nil, m.Unreachable
+		return nil, wsdomain.Scope{}, m.Unreachable
 	}
 	var out []wsdomain.Pane
 	for _, id := range slices.Sorted(maps.Keys(m.Activity)) {
@@ -300,7 +300,11 @@ func (m *Manager) Panes(ctx context.Context) (_ []wsdomain.Pane, err error) {
 			out = append(out, wsdomain.Pane{WorkspaceID: id, Pane: fmt.Sprintf("tab-%s:leaf-%d", id, i+1), State: state, UserActive: a.UserActive})
 		}
 	}
-	return out, nil
+	scope := m.scope()
+	for _, w := range m.WorkspaceList {
+		scope.Workspaces = append(scope.Workspaces, w.ID)
+	}
+	return out, scope, nil
 }
 
 // AllTerminals lists the live session of each workspace in Sessions.

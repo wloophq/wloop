@@ -239,9 +239,9 @@ func TestSetReadMergesSnapshots(t *testing.T) {
 
 type chatPanes struct{ *fake.Manager }
 
-func (c chatPanes) Panes(context.Context) ([]wsdomain.Pane, error) {
+func (c chatPanes) Panes(context.Context) ([]wsdomain.Pane, wsdomain.Scope, error) {
 	return []wsdomain.Pane{{WorkspaceID: "o2", Pane: "chat", State: turn.AgentDone, Process: wsdomain.Terminal{Handle: "chat", WorkspaceID: "o2", Usable: true}},
-		{WorkspaceID: "o1", Pane: "tab:leaf", State: turn.AgentDone}}, nil
+		{WorkspaceID: "o1", Pane: "tab:leaf", State: turn.AgentDone}}, wsdomain.Scope{Complete: true}, nil
 }
 
 func TestSetReadNamesTheManagerOfAPanesProcess(t *testing.T) {

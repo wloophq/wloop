@@ -210,7 +210,7 @@ type proc struct {
 // keeps the live session; an automated one keeps it only while warm, and
 // otherwise starts a fresh one beside it. A dormant session the manager can
 // wake is woken under the same rule. A live session without the loop's MCP
-// tool is never typed into. In a workspace u's placement shares with other
+// tool is never typed into: one of u's own with it is kept instead. In a workspace u's placement shares with other
 // units, the live session is only one of u's own. Without a live session in
 // ws's owner, the one in hostOf's manager is kept under the same rule; a
 // session the round starts or wakes runs in hostOf's manager.
@@ -259,6 +259,13 @@ func (e *Env) session(ctx context.Context, cfg config.Config, ws wsdomain.Worksp
 		capable = capable || lazyMCP(m)
 		if capable {
 			return proc{id, m, live.Handle}, verbExisting, nil
+		}
+		other, found, err := e.capableSession(ctx, m, ws, u)
+		if err != nil {
+			return proc{}, "", err
+		}
+		if found && keep(other.LastOutput) {
+			return proc{other.Session.ID, m, other.Session.Handle}, verbExisting, nil
 		}
 		if opts.busy {
 			return proc{}, "", errBusy
@@ -400,6 +407,14 @@ func (e *Env) liveSession(ctx context.Context, cfg config.Config, m workspace.Ma
 		return workspace.Session{}, false, err
 	}
 	return workspace.Session{Handle: live.Session.Handle, LastOutput: live.LastOutput}, true, nil
+}
+
+// capableSession is u's newest live session of m in ws with the loop's MCP tool.
+func (e *Env) capableSession(ctx context.Context, m workspace.Manager, ws wsdomain.Workspace, u unit.Unit) (turns.Live, bool, error) {
+	if e.Turns == nil {
+		return turns.Live{}, false, nil
+	}
+	return e.Turns.CapableSessionFor(ctx, u, m.Name(), ws.ID)
 }
 
 // startSession mints a session id and starts an agent session of s under it

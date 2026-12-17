@@ -35,6 +35,8 @@ type Worktree struct {
 	LinkedPR                                               int
 	IsMain, IsActive, Unread                               bool
 	Agents                                                 []Agent
+	// Hidden leaves the worktree out of worktree.ps, as one hidden from the sidebar.
+	Hidden bool
 }
 
 type Terminal struct {
@@ -98,16 +100,18 @@ func Live() World {
 }
 
 const (
-	token     = "orcatest-token"
-	runtimeID = "orcatest-runtime"
+	token = "orcatest-token"
+	// firstRuntime is the runtime's id until a Restart.
+	firstRuntime = "orcatest-runtime"
 )
 
 // Runtime is a fake Orca runtime: the methods the manager reads and writes over the
 // socket, and `terminal send`, `terminal close` and `agent send` over its CLI runner.
 type Runtime struct {
-	dir string
+	dir, sock string
 
 	mu    sync.Mutex
+	id    string
 	world World
 }
 
@@ -135,13 +139,8 @@ func Serve(dir, sock string, w World) (r *Runtime, stop func() error, err error)
 	if err != nil {
 		return nil, nil, err
 	}
-	r = &Runtime{dir: dir, world: w}
-	meta, err := json.Marshal(map[string]any{"runtimeId": runtimeID, "authToken": token,
-		"transports": []map[string]string{{"kind": "unix", "endpoint": sock}}})
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, "orca-runtime.json"), meta, 0o600)
-	}
-	if err != nil {
+	r = &Runtime{dir: dir, sock: sock, world: w}
+	if err := r.Restart(firstRuntime); err != nil {
 		ln.Close()
 		return nil, nil, err
 	}
@@ -155,6 +154,19 @@ func Serve(dir, sock string, w World) (r *Runtime, stop func() error, err error)
 		}
 	}()
 	return r, ln.Close, nil
+}
+
+// Restart has the runtime answer as another Orca instance, whose id is id.
+func (r *Runtime) Restart(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	meta, err := json.Marshal(map[string]any{"runtimeId": id, "authToken": token,
+		"transports": []map[string]string{{"kind": "unix", "endpoint": r.sock}}})
+	if err != nil {
+		return err
+	}
+	r.id = id
+	return os.WriteFile(filepath.Join(r.dir, "orca-runtime.json"), meta, 0o600)
 }
 
 // Manager is a metered manager on the runtime; its CLI runs only the commands the
@@ -186,12 +198,15 @@ func (r *Runtime) serve(conn net.Conn) {
 		return
 	}
 	result, err := r.answer(req.Method, req.Params)
+	r.mu.Lock()
+	meta := map[string]string{"runtimeId": r.id}
+	r.mu.Unlock()
 	var frame map[string]any
 	if err != nil {
 		frame = map[string]any{"id": req.ID, "ok": false, "error": map[string]string{"code": "unsupported", "message": err.Error()},
-			"_meta": map[string]string{"runtimeId": runtimeID}}
+			"_meta": meta}
 	} else {
-		frame = map[string]any{"id": req.ID, "ok": true, "result": result, "_meta": map[string]string{"runtimeId": runtimeID}}
+		frame = map[string]any{"id": req.ID, "ok": true, "result": result, "_meta": meta}
 	}
 	out, _ := json.Marshal(frame)
 	_, _ = conn.Write(append(out, '\n'))
@@ -241,9 +256,12 @@ func (r *Runtime) answer(method string, params map[string]any) (any, error) {
 				}
 				agents = append(agents, row)
 			}
+			if x.Hidden {
+				continue
+			}
 			rows = append(rows, map[string]any{"worktreeId": x.ID, "isActive": x.IsActive, "agents": agents})
 		}
-		return map[string]any{"worktrees": rows}, nil
+		return with(w.coverage(), "worktrees", rows), nil
 	case "terminal.list":
 		only, _ := params["worktree"].(string)
 		var rows []map[string]any

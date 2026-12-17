@@ -50,8 +50,8 @@ func TestStartupGoneSessionsFromTheCensus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(rep.GoneSessions, []string{"term_2"}) {
-		t.Fatalf("gone %v, want term_2: the census lists term_1 in any workspace and term_3 has none", rep.GoneSessions)
+	if !slices.Equal(rep.GoneSessions, []string{"term_2", "term_3"}) {
+		t.Fatalf("gone %v, want term_2 and term_3: the census lists term_1, in any workspace", rep.GoneSessions)
 	}
 }
 

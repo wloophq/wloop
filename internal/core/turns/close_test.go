@@ -104,17 +104,24 @@ func TestMarkDormantTwiceRecordsOnce(t *testing.T) {
 	}
 }
 
-func TestMarkDormantRefusesWhatItCannotPlace(t *testing.T) {
-	s, _, reg, sess, _ := newService(t)
-	ctx := context.Background()
-	if err := s.MarkDormant(ctx, "term_9"); !refusal(err, "no session term_9") {
+func TestMarkDormantRefusesASessionItDoesNotKnow(t *testing.T) {
+	s, _, reg, _, _ := newService(t)
+	if err := s.MarkDormant(context.Background(), "term_9"); !refusal(err, "no session term_9") {
 		t.Fatalf("unknown session: %v", err)
 	}
-	reg.Put(turn.Session{ID: "term_2", Manager: "orca", Handle: "term_2", Managed: true})
-	if err := s.MarkDormant(ctx, "term_2"); !refusal(err, "no workspace for term_2") {
-		t.Fatalf("no workspace: %v", err)
-	}
-	if n := len(kinds(reg.Events(), turns.KindSessionDormant)); n != 0 || len(sess.Closed()) != 0 {
+	if n := len(kinds(reg.Events(), turns.KindSessionDormant)); n != 0 {
 		t.Fatalf("marked %d", n)
+	}
+}
+
+func TestMarkDormantTakesASessionWithNoWorkspace(t *testing.T) {
+	s, _, reg, sess, _ := newService(t)
+	ctx := context.Background()
+	reg.Put(turn.Session{ID: "term_2", Manager: "orca", Handle: "term_2"})
+	if err := s.MarkDormant(ctx, "term_2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := reg.Session(ctx, "term_2"); got.State() != turn.SessionDormant || len(sess.Closed()) != 0 {
+		t.Fatalf("session %+v, closed %v", got, sess.Closed())
 	}
 }

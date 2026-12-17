@@ -215,7 +215,7 @@ func (r *Registry) LogStop(_ context.Context, s turn.Stop, evs ...port.Event) er
 
 func utcSession(s turn.Session) turn.Session {
 	s.StartedAt, s.MCPAt, s.IdleSince, s.ClosedAt = utc(s.StartedAt), utc(s.MCPAt), utc(s.IdleSince), utc(s.ClosedAt)
-	s.TypedAt, s.UserPromptAt, s.PromptSeenAt = utc(s.TypedAt), utc(s.UserPromptAt), utc(s.PromptSeenAt)
+	s.TypedAt, s.TypedTakenAt, s.UserPromptAt, s.PromptSeenAt = utc(s.TypedAt), utc(s.TypedTakenAt), utc(s.UserPromptAt), utc(s.PromptSeenAt)
 	return s
 }
 
@@ -330,7 +330,7 @@ func RunRegistry(t *testing.T, newRegistry func(t *testing.T) turns.Registry) {
 	t.Run("a session round-trips typed and prompt times", func(t *testing.T) {
 		r := newRegistry(t)
 		typed := turn.Session{
-			ID: "term_1", StartedAt: at0, TypedAt: at0.Add(time.Minute), TypedLine: "/review https://example.test/pull/7",
+			ID: "term_1", StartedAt: at0, TypedAt: at0.Add(time.Minute), TypedLine: "/review https://example.test/pull/7", TypedTakenAt: at0.Add(90 * time.Second),
 			UserPromptAt: at0.Add(2*time.Minute + time.Nanosecond), PromptSeenAt: at0.Add(3 * time.Minute).In(time.FixedZone("BRT", -3*3600)),
 		}
 		save(t, r, typed)

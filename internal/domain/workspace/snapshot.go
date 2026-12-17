@@ -31,6 +31,9 @@ type Scope struct {
 	// windows restart and reattach their processes while RuntimeID stays; ""
 	// when unknown or the graph is not ready.
 	Epoch string
+	// Workspaces are the ids a listing of panes looked into: an agent of any
+	// other workspace is not listed.
+	Workspaces []string
 }
 
 // Pane is one agent the manager sees in a workspace. A Pane with no State is no agent: it
@@ -77,6 +80,7 @@ type Snapshot struct {
 	Panes          []Pane
 	Terminals      []Terminal
 	WorkspaceScope Scope
+	PaneScope      Scope
 	TerminalScope  Scope
 	// Scopes are each manager's own scopes in a snapshot merged from several;
 	// nil in one manager's snapshot.

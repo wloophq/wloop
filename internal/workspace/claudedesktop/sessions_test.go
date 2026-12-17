@@ -31,7 +31,7 @@ func TestPanesAndTerminalsCoverDesktopSessionsInListedWorktrees(t *testing.T) {
 		"hostSessionId": "local_b1b2c3d4-0000-4000-8000-000000000002"})
 	ctx := context.Background()
 
-	panes, err := f.m.Panes(ctx)
+	panes, _, err := f.m.Panes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

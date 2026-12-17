@@ -44,6 +44,11 @@ type Adapter struct {
 
 	mu     sync.Mutex
 	owners map[string]cardOwner
+
+	runtimeMu sync.Mutex
+	// runtime is the Orca instance the last census read, since when.
+	runtime      string
+	runtimeSince time.Time
 }
 
 type cardOwner struct {
@@ -154,6 +159,15 @@ func agentsOf(s *wsdomain.Snapshot) []turns.AgentObservation {
 	return out
 }
 
+// chatsSettle is how long after the first census of an Orca instance a chat it
+// does not list may still run: an Orca that just started lists its saved chats
+// as it restores them, with its listings already complete.
+const chatsSettle = 2 * time.Minute
+
+// Census counts a chat the listings leave out as maybe running while the pane
+// listing may leave it out: incomplete, read from an Orca first seen less than
+// chatsSettle ago, or without the chat's workspace, which Orca may hide: only a
+// snapshot that holds every workspace tells a hidden one from a removed one.
 func (a *Adapter) Census(ctx context.Context) (turns.ProcessCensus, error) {
 	s, err := a.cache.Read(ctx, processParts)
 	if err != nil {
@@ -163,8 +177,17 @@ func (a *Adapter) Census(ctx context.Context) (turns.ProcessCensus, error) {
 	if panes := s.ReadAt[wsdomain.PartPanes]; panes.Before(at) {
 		at = panes
 	}
+	settled := a.settled(s.PaneScope.RuntimeID, at)
 	c := turns.ProcessCensus{Handles: make(map[string]string, len(s.Terminals)), Complete: s.TerminalScope.Complete,
 		RuntimeID: s.TerminalScope.RuntimeID, Epoch: s.TerminalScope.Epoch, At: at, Orphans: map[string]time.Time{}}
+	c.MayRun = func(handle, workspaceID string) bool {
+		if !wsorca.IsChat(handle) {
+			return false
+		}
+		_, listed := s.Workspace(workspaceID)
+		hidden := workspaceID != "" && !slices.Contains(s.PaneScope.Workspaces, workspaceID) && (listed || !s.WorkspaceScope.Complete)
+		return !s.PaneScope.Complete || !settled || hidden
+	}
 	for _, p := range s.Panes {
 		if p.Process.Handle != "" {
 			c.Handles[p.Process.Handle] = p.WorkspaceID
@@ -178,6 +201,17 @@ func (a *Adapter) Census(ctx context.Context) (turns.ProcessCensus, error) {
 		}
 	}
 	return c, nil
+}
+
+// settled says whether the Orca instance runtime was first seen at least
+// chatsSettle before at.
+func (a *Adapter) settled(runtime string, at time.Time) bool {
+	a.runtimeMu.Lock()
+	defer a.runtimeMu.Unlock()
+	if a.runtime != runtime || a.runtimeSince.IsZero() {
+		a.runtime, a.runtimeSince = runtime, at
+	}
+	return at.Sub(a.runtimeSince) >= chatsSettle
 }
 
 func (a *Adapter) Refresh() { a.cache.Refresh(processParts) }

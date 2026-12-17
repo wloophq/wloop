@@ -64,7 +64,7 @@ type Session struct {
 type Observer interface {
 	Repos(ctx context.Context) ([]wsdomain.Repo, error)
 	Workspaces(ctx context.Context) ([]wsdomain.Workspace, wsdomain.Scope, error)
-	Panes(ctx context.Context) ([]wsdomain.Pane, error)
+	Panes(ctx context.Context) ([]wsdomain.Pane, wsdomain.Scope, error)
 	// AllTerminals lists every terminal of every workspace; Scope.Complete also requires
 	// the manager to report itself ready.
 	AllTerminals(ctx context.Context) ([]wsdomain.Terminal, wsdomain.Scope, error)
