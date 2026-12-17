@@ -71,7 +71,8 @@ func (s *Service) terminalsOf(ctx context.Context, o *sight, workspaceID string)
 }
 
 // backfill takes, as a session of its own, every agent process no session
-// took: as started by the loop when it carries the loop's titles. It returns
+// took: as started by the loop when it carries the loop's titles. A known
+// session whose environment named no workspace takes its process's. It returns
 // the sessions it registered.
 func (s *Service) backfill(ctx context.Context, o *sight, known []turn.Session) ([]turn.Session, error) {
 	var workspaces []string
@@ -80,9 +81,9 @@ func (s *Service) backfill(ctx context.Context, o *sight, known []turn.Session) 
 			workspaces = append(workspaces, a.WorkspaceID)
 		}
 	}
-	isKnown := make(map[string]bool, len(known))
+	isKnown, unplaced := make(map[string]bool, len(known)), map[string]bool{}
 	for _, k := range known {
-		isKnown[k.ID] = true
+		isKnown[k.ID], unplaced[k.ID] = true, k.WorkspaceID == ""
 	}
 	titled := loopTitle(s.Intents.SessionTitles())
 	var added []turn.Session
@@ -92,6 +93,9 @@ func (s *Service) backfill(ctx context.Context, o *sight, known []turn.Session) 
 			continue
 		}
 		for _, t := range terms {
+			if unplaced[t.Session] {
+				s.Placed(ctx, t.Session, id, "", unit.Unit{})
+			}
 			if t.Agent == "" || isKnown[t.Session] || (t.Session != "" || t.Handle == "") && !titled.MatchString(t.Title) {
 				continue
 			}

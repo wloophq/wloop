@@ -1,6 +1,7 @@
 package workspace_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -28,6 +29,8 @@ type observer struct {
 	runtime    string
 	// termRuntime, when set, is the runtime id the terminal listing answers with.
 	termRuntime string
+	// paneRuntime is the same for the pane listing.
+	paneRuntime string
 	err         error
 	// gate, when set, holds every call, after it read the fields, until a token arrives.
 	gate    chan struct{}
@@ -57,13 +60,14 @@ type listing struct {
 	terminals   []wsdomain.Terminal
 	runtime     string
 	termRuntime string
+	paneRuntime string
 }
 
 func (o *observer) call(ctx context.Context, op string) (snap listing, err error) {
 	meter.Add(ctx, meter.Sample{Res: meter.Workspace, Op: op})
 	o.mu.Lock()
 	snap = listing{repos: slices.Clone(o.repos), workspaces: slices.Clone(o.workspaces),
-		panes: slices.Clone(o.panes), terminals: slices.Clone(o.terminals), runtime: o.runtime, termRuntime: o.termRuntime}
+		panes: slices.Clone(o.panes), terminals: slices.Clone(o.terminals), runtime: o.runtime, termRuntime: o.termRuntime, paneRuntime: o.paneRuntime}
 	err, gate := o.err, o.gate
 	o.mu.Unlock()
 	o.started <- op
@@ -93,9 +97,9 @@ func (o *observer) Workspaces(ctx context.Context) ([]wsdomain.Workspace, wsdoma
 	return s.workspaces, o.scope(s.runtime), err
 }
 
-func (o *observer) Panes(ctx context.Context) ([]wsdomain.Pane, error) {
+func (o *observer) Panes(ctx context.Context) ([]wsdomain.Pane, wsdomain.Scope, error) {
 	s, err := o.call(ctx, "panes")
-	return s.panes, err
+	return s.panes, o.scope(cmp.Or(s.paneRuntime, s.runtime)), err
 }
 
 func (o *observer) AllTerminals(ctx context.Context) ([]wsdomain.Terminal, wsdomain.Scope, error) {
@@ -293,6 +297,25 @@ func TestCacheSplitRuntimeReloadsOnceAndReadsPartial(t *testing.T) {
 	s := mustRead(t, ctx, c, wsdomain.PartAll)
 	if !s.WorkspaceScope.Complete || !s.TerminalScope.Complete || s.TerminalScope.RuntimeID != "r1" {
 		t.Fatalf("agreeing runtimes read partial: %+v %+v", s.WorkspaceScope, s.TerminalScope)
+	}
+}
+
+func TestCachePanesOfAnotherRuntimeReadPartial(t *testing.T) {
+	o, sc := newObserver(t)
+	c := workspace.NewCache(o, workspace.DefaultMaxAge(2*time.Minute), newClock().Now)
+	mustRead(t, o.ctx, c, wsdomain.PartAll)
+	o.set(func(o *observer) { o.paneRuntime = "r2" })
+	c.Invalidate(wsdomain.PartPanes)
+	if s := mustRead(t, o.ctx, c, wsdomain.PartPanes|wsdomain.PartTerminals); s.PaneScope.Complete || s.TerminalScope.Complete {
+		t.Fatalf("panes of r2 beside terminals of r1 read complete: %+v %+v", s.PaneScope, s.TerminalScope)
+	}
+	o.set(func(o *observer) { o.runtime, o.paneRuntime = "r2", "" })
+	s := mustRead(t, o.ctx, c, wsdomain.PartAll)
+	if !s.PaneScope.Complete || !s.TerminalScope.Complete || s.PaneScope.RuntimeID != "r2" || s.TerminalScope.RuntimeID != "r2" {
+		t.Fatalf("the new runtime's listings: %+v %+v", s.PaneScope, s.TerminalScope)
+	}
+	if loads(sc, "terminals") < 2 {
+		t.Fatal("the terminals of the runtime that went away were not read again")
 	}
 }
 

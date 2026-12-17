@@ -109,6 +109,10 @@ var migrations = []migration{
 	{to: 16, name: "turns_ended_at", compatible: 15, up: execAll(
 		`CREATE INDEX turns_ended_at ON turns(ended_at)`,
 	)},
+	{to: 17, name: "typed_taken_at", compatible: 15, up: execAll(
+		`ALTER TABLE sessions ADD COLUMN typed_taken_at TEXT NOT NULL DEFAULT ''`,
+		`UPDATE sessions SET typed_taken_at = typed_at WHERE typed_at != '' AND prompt_seen_at >= typed_at AND prompt_seen_at != user_prompt_at`,
+	)},
 }
 
 // schemaSet is a schema and the migrations that reach it, so tests can run

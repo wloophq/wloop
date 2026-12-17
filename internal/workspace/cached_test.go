@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wloophq/wloop/internal/domain/turn"
 	"github.com/wloophq/wloop/internal/domain/unit"
 	wsdomain "github.com/wloophq/wloop/internal/domain/workspace"
 	"github.com/wloophq/wloop/internal/meter"
@@ -105,6 +106,8 @@ func TestCachedLiveAgentSessionFromTerminals(t *testing.T) {
 		{Handle: "codex", WorkspaceID: "a", Agent: "codex", LastOutput: time.Unix(35, 0), Usable: true},
 		{Handle: "elsewhere", WorkspaceID: "b", Agent: "claude-code", LastOutput: time.Unix(50, 0), Usable: true},
 	}
+	o.panes = []wsdomain.Pane{{WorkspaceID: "d", Pane: "chat", State: turn.AgentDone,
+		Process: wsdomain.Terminal{Handle: "chat", WorkspaceID: "d", Agent: "claude-code", LastOutput: time.Unix(20, 0), Usable: true}}}
 	c := workspace.NewCached(identified{}, o, 2*time.Minute)
 	ctx := o.ctx
 	for _, tc := range []struct{ agent, want string }{{"claude", "new"}, {"", "codex"}, {"codex", "codex"}} {
@@ -113,10 +116,13 @@ func TestCachedLiveAgentSessionFromTerminals(t *testing.T) {
 			t.Errorf("LiveAgentSession(a, %q) = %+v %v %v, want %s", tc.agent, s, ok, err, tc.want)
 		}
 	}
+	if s, ok, err := c.LiveAgentSession(ctx, "d", "claude"); err != nil || !ok || s.Handle != "chat" {
+		t.Errorf("an agent whose process only its pane names = %+v %v %v", s, ok, err)
+	}
 	if _, ok, err := c.LiveAgentSession(ctx, "c", "claude"); ok || err != nil {
 		t.Errorf("a workspace without terminals has a session: %v %v", ok, err)
 	}
-	metertest.Within(t, sc, metertest.Budget{{Res: meter.Workspace}: 1})
+	metertest.Within(t, sc, metertest.Budget{{Res: meter.Workspace}: 2})
 }
 
 func TestInvalidateNoopOnPlainManager(t *testing.T) {

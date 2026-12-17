@@ -55,6 +55,9 @@ func (e Exec) Run(ctx context.Context, args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("orca %s: %s: %w", strings.Join(args, " "), msg, cerr)
+		}
 		return nil, fmt.Errorf("orca %s: %s", strings.Join(args, " "), msg)
 	}
 	return stdout.Bytes(), nil
@@ -113,6 +116,8 @@ type orcaError struct {
 	args []string
 	code string
 	msg  string
+	// request is the id of the request whose outcome Orca may not know, "" for none.
+	request string
 }
 
 // Detail is Orca's own message, without the command.
@@ -129,7 +134,7 @@ func decode(raw []byte, out any, args []string) (string, error) {
 		return "", fmt.Errorf("orca %s: unexpected output: %.200s", strings.Join(args, " "), raw)
 	}
 	if !env.OK {
-		return env.Meta.RuntimeID, &orcaError{args: args, code: errorCode(env.Error), msg: errorText(env.Error)}
+		return env.Meta.RuntimeID, &orcaError{args: args, code: errorCode(env.Error), msg: errorText(env.Error), request: errorRequest(env.Error)}
 	}
 	if out == nil {
 		return env.Meta.RuntimeID, nil
@@ -146,6 +151,16 @@ func errorCode(raw json.RawMessage) string {
 	}
 	_ = json.Unmarshal(raw, &e)
 	return e.Code
+}
+
+func errorRequest(raw json.RawMessage) string {
+	var e struct {
+		Data struct {
+			Request string `json:"orchestrationRequestId"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &e)
+	return e.Data.Request
 }
 
 func errorText(raw json.RawMessage) string {
@@ -481,7 +496,7 @@ func (m *Manager) Rename(ctx context.Context, id, displayName string) error {
 }
 
 func (m *Manager) AgentActivity(ctx context.Context) (map[string]wsdomain.Activity, error) {
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -489,25 +504,34 @@ func (m *Manager) AgentActivity(ctx context.Context) (map[string]wsdomain.Activi
 }
 
 // Panes lists every agent of every worktree from one worktree.ps, plus a bare pane for
-// the worktree open in the app when no agent runs there.
-func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, error) {
+// the worktree open in the app when no agent runs there. A chat's pane is its handle and
+// carries its process, with no title: a title says the loop started the process, and it
+// starts no chat.
+func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, wsdomain.Scope, error) {
 	var res struct {
 		Worktrees []struct {
 			WorktreeID string `json:"worktreeId"`
 			IsActive   bool   `json:"isActive"`
 			Agents     []struct {
 				PaneKey              string `json:"paneKey"`
+				Address              string `json:"address"`
+				AgentType            string `json:"agentType"`
 				State                string `json:"state"`
 				StateStartedAt       int64  `json:"stateStartedAt"`
+				UpdatedAt            int64  `json:"updatedAt"`
 				LastAssistantMessage string `json:"lastAssistantMessage"`
 			} `json:"agents"`
 		} `json:"worktrees"`
+		coverage
 	}
-	if err := m.do(ctx, &res, worktreePsOp()); err != nil {
-		return nil, err
+	runtimeID, err := m.doMeta(ctx, &res, worktreePsOp())
+	if err != nil {
+		return nil, wsdomain.Scope{}, err
 	}
+	scope := res.scope(runtimeID)
 	var out []wsdomain.Pane
 	for _, w := range res.Worktrees {
+		scope.Workspaces = append(scope.Workspaces, w.WorktreeID)
 		if len(w.Agents) == 0 && w.IsActive {
 			out = append(out, wsdomain.Pane{WorkspaceID: w.WorktreeID, UserActive: true})
 		}
@@ -517,10 +541,15 @@ func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, error) {
 			if a.StateStartedAt != 0 {
 				p.StateSince = time.UnixMilli(a.StateStartedAt)
 			}
+			if chat := chatHandle(a.PaneKey, a.Address); chat != "" {
+				p.Pane = chat
+				p.Process = wsdomain.Terminal{Handle: chat, WorkspaceID: w.WorktreeID, TabID: chat,
+					Agent: a.AgentType, LastOutput: unixMilli(a.UpdatedAt), Usable: true}
+			}
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return out, scope, nil
 }
 
 type terminalRow struct {
@@ -535,17 +564,43 @@ type terminalRow struct {
 	LastOutputAt  int64  `json:"lastOutputAt"`
 }
 
-func (t terminalRow) usable() bool { return t.Connected && t.Writable && !t.Orphaned }
+func (t terminalRow) terminal() wsdomain.Terminal {
+	return wsdomain.Terminal{Handle: t.Handle, WorkspaceID: t.WorktreeID, TabID: t.TabID, Title: t.Title, Agent: t.AgentIdentity,
+		LastOutput: unixMilli(t.LastOutputAt), Usable: t.Connected && t.Writable && !t.Orphaned, Orphaned: t.Orphaned}
+}
 
-// terminals is the rows of the workspace's terminal list.
-func (m *Manager) terminals(ctx context.Context, workspaceID string) ([]terminalRow, error) {
+// unixMilli is the time of ms, zero for 0.
+func unixMilli(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
+}
+
+// processes is the workspace's usable terminals and chats.
+func (m *Manager) processes(ctx context.Context, workspaceID string) ([]wsdomain.Terminal, error) {
 	var res struct {
 		Terminals []terminalRow `json:"terminals"`
 	}
 	if err := m.do(ctx, &res, terminalListOp(workspaceID)); err != nil {
 		return nil, err
 	}
-	return res.Terminals, nil
+	panes, _, err := m.Panes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []wsdomain.Terminal
+	for _, t := range res.Terminals {
+		if term := t.terminal(); term.Usable {
+			out = append(out, term)
+		}
+	}
+	for _, p := range panes {
+		if p.WorkspaceID == workspaceID && p.Process.Usable {
+			out = append(out, p.Process)
+		}
+	}
+	return out, nil
 }
 
 // AllTerminals lists the terminals of every worktree from one terminal.list. The scope is
@@ -576,12 +631,7 @@ func (m *Manager) AllTerminals(ctx context.Context) ([]wsdomain.Terminal, wsdoma
 	}
 	out := make([]wsdomain.Terminal, 0, len(res.Terminals))
 	for _, t := range res.Terminals {
-		term := wsdomain.Terminal{Handle: t.Handle, WorkspaceID: t.WorktreeID, TabID: t.TabID, Title: t.Title,
-			Agent: t.AgentIdentity, Usable: t.usable(), Orphaned: t.Orphaned}
-		if t.LastOutputAt != 0 {
-			term.LastOutput = time.UnixMilli(t.LastOutputAt)
-		}
-		out = append(out, term)
+		out = append(out, t.terminal())
 	}
 	return out, scope, nil
 }
@@ -591,22 +641,15 @@ type Terminal struct {
 	LastOutput                  time.Time
 }
 
-// Terminals lists the workspace's usable terminals.
+// Terminals lists the workspace's usable terminals and chats.
 func (m *Manager) Terminals(ctx context.Context, workspaceID string) ([]Terminal, error) {
-	ts, err := m.terminals(ctx, workspaceID)
+	ts, err := m.processes(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	var out []Terminal
 	for _, t := range ts {
-		if !t.usable() {
-			continue
-		}
-		term := Terminal{Handle: t.Handle, TabID: t.TabID, Title: t.Title, Agent: t.AgentIdentity}
-		if t.LastOutputAt != 0 {
-			term.LastOutput = time.UnixMilli(t.LastOutputAt)
-		}
-		out = append(out, term)
+		out = append(out, Terminal{Handle: t.Handle, TabID: t.TabID, Title: t.Title, Agent: t.Agent, LastOutput: t.LastOutput})
 	}
 	return out, nil
 }
@@ -619,7 +662,7 @@ type Agent struct {
 }
 
 func (m *Manager) Agents(ctx context.Context) ([]Agent, error) {
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -633,15 +676,14 @@ func (m *Manager) Agents(ctx context.Context) ([]Agent, error) {
 	return out, nil
 }
 
-// mostRecent returns the usable terminal that printed last among those that
-// match, or nil.
-func mostRecent(ts []terminalRow, match func(terminalRow) bool) *terminalRow {
-	var best *terminalRow
+// mostRecent returns the process that printed last among those that match, or nil.
+func mostRecent(ts []wsdomain.Terminal, match func(wsdomain.Terminal) bool) *wsdomain.Terminal {
+	var best *wsdomain.Terminal
 	for i, t := range ts {
-		if !t.usable() || !match(t) {
+		if !match(t) {
 			continue
 		}
-		if best == nil || t.LastOutputAt > best.LastOutputAt {
+		if best == nil || t.LastOutput.After(best.LastOutput) {
 			best = &ts[i]
 		}
 	}
@@ -656,16 +698,16 @@ func (m *Manager) AgentIdentity(kind string) string {
 	return kind
 }
 
-// isAgent matches a terminal of the agent; an empty kind matches any agent.
-func (m *Manager) isAgent(agent string) func(terminalRow) bool {
+// isAgent matches a process of the agent; an empty kind matches any agent.
+func (m *Manager) isAgent(agent string) func(wsdomain.Terminal) bool {
 	identity := m.AgentIdentity(agent)
-	return func(t terminalRow) bool {
-		return t.AgentIdentity != "" && (identity == "" || t.AgentIdentity == identity)
+	return func(t wsdomain.Terminal) bool {
+		return t.Agent != "" && (identity == "" || t.Agent == identity)
 	}
 }
 
 func (m *Manager) LiveAgentSession(ctx context.Context, workspaceID, agent string) (workspace.Session, bool, error) {
-	ts, err := m.terminals(ctx, workspaceID)
+	ts, err := m.processes(ctx, workspaceID)
 	if err != nil {
 		return workspace.Session{}, false, err
 	}
@@ -673,22 +715,25 @@ func (m *Manager) LiveAgentSession(ctx context.Context, workspaceID, agent strin
 	if best == nil {
 		return workspace.Session{}, false, nil
 	}
-	return workspace.Session{Handle: best.Handle, LastOutput: time.UnixMilli(best.LastOutputAt)}, true, nil
+	return workspace.Session{Handle: best.Handle, LastOutput: best.LastOutput}, true, nil
 }
 
-// Focus switches to the live agent terminal, else to any terminal of the
-// worktree, else opens its README. Orca rejects directories and "." as paths
+// Focus switches to the live agent's terminal or chat, else to any terminal of
+// the worktree, else opens its README. Orca rejects directories and "." as paths
 // for file open, so a worktree without terminals or a README cannot be focused.
 func (m *Manager) Focus(ctx context.Context, id string) error {
-	ts, err := m.terminals(ctx, id)
+	ts, err := m.processes(ctx, id)
 	if err != nil {
 		return err
 	}
 	t := mostRecent(ts, m.isAgent(""))
 	if t == nil {
-		t = mostRecent(ts, func(terminalRow) bool { return true })
+		t = mostRecent(ts, func(wsdomain.Terminal) bool { return true })
 	}
 	if t != nil {
+		if chat, ok := chatID(t.Handle); ok {
+			return m.do(ctx, nil, chatOp("reveal", chat))
+		}
 		return m.do(ctx, nil, cliOp("terminal", "switch", "--terminal", t.Handle))
 	}
 	return m.do(ctx, nil, cliOp("file", "open", "--path", "README.md", "--worktree", "id:"+id, "--focus"))
@@ -734,8 +779,12 @@ func (m *Manager) startTerminal(ctx context.Context, workspaceID, command, title
 	return res.Terminal.Handle, nil
 }
 
-// WaitIdle waits up to timeout for the agent's TUI in handle to take input.
+// WaitIdle waits up to timeout for the agent's TUI in handle to take input; a
+// chat always takes it.
 func (m *Manager) WaitIdle(ctx context.Context, handle string, timeout time.Duration) (bool, error) {
+	if _, ok := chatID(handle); ok {
+		return true, nil
+	}
 	var wait struct {
 		Wait struct {
 			Satisfied bool `json:"satisfied"`
@@ -747,9 +796,12 @@ func (m *Manager) WaitIdle(ctx context.Context, handle string, timeout time.Dura
 	return wait.Wait.Satisfied, nil
 }
 
-// CloseTerminal closes the terminal; one already gone, which Orca reports as
-// a stale handle, is closed.
+// CloseTerminal closes the terminal or the chat; a terminal already gone, which
+// Orca reports as a stale handle, is closed, as Orca answers for a chat.
 func (m *Manager) CloseTerminal(ctx context.Context, handle string) error {
+	if chat, ok := chatID(handle); ok {
+		return m.do(ctx, nil, chatOp("close", chat))
+	}
 	err := m.do(ctx, nil, cliOp("terminal", "close", "--terminal", handle))
 	var oe *orcaError
 	if errors.As(err, &oe) && oe.code == "terminal_handle_stale" {
@@ -778,6 +830,9 @@ func (m *Manager) ProfileHomes(userHome, kind string) []string {
 func (m *Manager) profilesDir(kind string) string { return m.AgentIdentity(kind) + "-profiles" }
 
 func (m *Manager) ReadScreen(ctx context.Context, handle string) (string, error) {
+	if _, ok := chatID(handle); ok {
+		return "", fmt.Errorf("orca terminal read %s: a chat has no screen", handle)
+	}
 	var res struct {
 		Terminal struct {
 			Tail   []string `json:"tail"`
@@ -795,6 +850,9 @@ func (m *Manager) ReadScreen(ctx context.Context, handle string) (string, error)
 }
 
 func (m *Manager) SendPrompt(ctx context.Context, handle, prompt string, queued bool) (bool, error) {
+	if _, ok := chatID(handle); ok {
+		return m.sendToChat(ctx, handle, prompt)
+	}
 	var res struct {
 		Send struct {
 			Prompt struct {

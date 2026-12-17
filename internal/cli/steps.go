@@ -960,7 +960,7 @@ func (g turnsGuard) agentTerminals(ctx context.Context, id string) (_ []string, 
 		}
 		return out, true, err
 	}
-	snap, err := g.snap.Read(ctx, wsdomain.PartWorkspaces|wsdomain.PartTerminals)
+	snap, err := g.snap.Read(ctx, wsdomain.PartMutable)
 	if err != nil {
 		return nil, false, err
 	}
@@ -972,7 +972,7 @@ func (g turnsGuard) agentTerminals(ctx context.Context, id string) (_ []string, 
 		return nil, false, nil
 	}
 	handles, _ := g.e.Turns.Registry.(turns.Handles)
-	for _, t := range snap.Terminals {
+	for _, t := range snap.Processes() {
 		if t.WorkspaceID != id || !t.Usable || t.Agent == "" {
 			continue
 		}

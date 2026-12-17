@@ -21,9 +21,13 @@ import (
 
 type Repo struct{ ID, Path, RemoteKey string }
 
+// Agent is an agent of a worktree, in a terminal or, with a Chat, in the chat of
+// that session id, which the terminal list leaves out.
 type Agent struct {
 	Pane, State, LastMessage string
 	StateStartedAt           int64
+	Chat, Title, Kind        string
+	UpdatedAt                int64
 }
 
 type Worktree struct {
@@ -31,6 +35,8 @@ type Worktree struct {
 	LinkedPR                                               int
 	IsMain, IsActive, Unread                               bool
 	Agents                                                 []Agent
+	// Hidden leaves the worktree out of worktree.ps, as one hidden from the sidebar.
+	Hidden bool
 }
 
 type Terminal struct {
@@ -48,7 +54,12 @@ type World struct {
 	Truncated    bool
 	OmittedHosts []string
 	GraphStatus  string
+	// Sent are the messages `agent send` gave the chats, as "<address> <text>".
+	Sent []string
 }
+
+// ChatHandle is the address of the chat with session id id.
+func ChatHandle(id string) string { return "orca_session_id:" + id }
 
 // Live sizes, as measured on the user's Orca.
 const (
@@ -89,16 +100,18 @@ func Live() World {
 }
 
 const (
-	token     = "orcatest-token"
-	runtimeID = "orcatest-runtime"
+	token = "orcatest-token"
+	// firstRuntime is the runtime's id until a Restart.
+	firstRuntime = "orcatest-runtime"
 )
 
 // Runtime is a fake Orca runtime: the methods the manager reads and writes over the
-// socket, and `terminal send` and `terminal close` over its CLI runner.
+// socket, and `terminal send`, `terminal close` and `agent send` over its CLI runner.
 type Runtime struct {
-	dir string
+	dir, sock string
 
 	mu    sync.Mutex
+	id    string
 	world World
 }
 
@@ -126,13 +139,8 @@ func Serve(dir, sock string, w World) (r *Runtime, stop func() error, err error)
 	if err != nil {
 		return nil, nil, err
 	}
-	r = &Runtime{dir: dir, world: w}
-	meta, err := json.Marshal(map[string]any{"runtimeId": runtimeID, "authToken": token,
-		"transports": []map[string]string{{"kind": "unix", "endpoint": sock}}})
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, "orca-runtime.json"), meta, 0o600)
-	}
-	if err != nil {
+	r = &Runtime{dir: dir, sock: sock, world: w}
+	if err := r.Restart(firstRuntime); err != nil {
 		ln.Close()
 		return nil, nil, err
 	}
@@ -146,6 +154,19 @@ func Serve(dir, sock string, w World) (r *Runtime, stop func() error, err error)
 		}
 	}()
 	return r, ln.Close, nil
+}
+
+// Restart has the runtime answer as another Orca instance, whose id is id.
+func (r *Runtime) Restart(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	meta, err := json.Marshal(map[string]any{"runtimeId": id, "authToken": token,
+		"transports": []map[string]string{{"kind": "unix", "endpoint": r.sock}}})
+	if err != nil {
+		return err
+	}
+	r.id = id
+	return os.WriteFile(filepath.Join(r.dir, "orca-runtime.json"), meta, 0o600)
 }
 
 // Manager is a metered manager on the runtime; its CLI runs only the commands the
@@ -177,12 +198,15 @@ func (r *Runtime) serve(conn net.Conn) {
 		return
 	}
 	result, err := r.answer(req.Method, req.Params)
+	r.mu.Lock()
+	meta := map[string]string{"runtimeId": r.id}
+	r.mu.Unlock()
 	var frame map[string]any
 	if err != nil {
 		frame = map[string]any{"id": req.ID, "ok": false, "error": map[string]string{"code": "unsupported", "message": err.Error()},
-			"_meta": map[string]string{"runtimeId": runtimeID}}
+			"_meta": meta}
 	} else {
-		frame = map[string]any{"id": req.ID, "ok": true, "result": result, "_meta": map[string]string{"runtimeId": runtimeID}}
+		frame = map[string]any{"id": req.ID, "ok": true, "result": result, "_meta": meta}
 	}
 	out, _ := json.Marshal(frame)
 	_, _ = conn.Write(append(out, '\n'))
@@ -225,11 +249,19 @@ func (r *Runtime) answer(method string, params map[string]any) (any, error) {
 		for _, x := range w.Worktrees {
 			var agents []map[string]any
 			for _, a := range x.Agents {
-				agents = append(agents, map[string]any{"paneKey": a.Pane, "state": a.State, "stateStartedAt": a.StateStartedAt, "lastAssistantMessage": a.LastMessage})
+				row := map[string]any{"paneKey": a.Pane, "state": a.State, "stateStartedAt": a.StateStartedAt, "lastAssistantMessage": a.LastMessage}
+				if a.Chat != "" {
+					row["paneKey"], row["address"] = "structured-agent-session-"+a.Chat+":leaf-1", ChatHandle(a.Chat)
+					row["agentType"], row["conversationName"], row["updatedAt"] = a.Kind, a.Title, a.UpdatedAt
+				}
+				agents = append(agents, row)
+			}
+			if x.Hidden {
+				continue
 			}
 			rows = append(rows, map[string]any{"worktreeId": x.ID, "isActive": x.IsActive, "agents": agents})
 		}
-		return map[string]any{"worktrees": rows}, nil
+		return with(w.coverage(), "worktrees", rows), nil
 	case "terminal.list":
 		only, _ := params["worktree"].(string)
 		var rows []map[string]any
@@ -260,6 +292,12 @@ func (r *Runtime) answer(method string, params map[string]any) (any, error) {
 			w.Worktrees[i].Unread = u
 		}
 		return map[string]any{}, nil
+	case "agentSession.close":
+		id, _ := params["sessionId"].(string)
+		for i := range w.Worktrees {
+			w.Worktrees[i].Agents = slices.DeleteFunc(slices.Clone(w.Worktrees[i].Agents), func(a Agent) bool { return id != "" && a.Chat == id })
+		}
+		return map[string]any{"ok": true}, nil
 	case "terminal.wait":
 		return map[string]any{"wait": map[string]any{"satisfied": true}}, nil
 	}
@@ -286,6 +324,9 @@ func (c cli) Run(_ context.Context, args ...string) ([]byte, error) {
 	switch strings.Join(args[:min(2, len(args))], " ") {
 	case "terminal send":
 		return []byte(`{"ok":true,"result":{"send":{"accepted":true,"prompt":{"stages":["input_accepted","turn_started"]}}}}`), nil
+	case "agent send":
+		c.r.Update(func(w *World) { w.Sent = append(w.Sent, flag("--id")+" "+flag("--text")) })
+		return []byte(`{"ok":true,"result":{"status":"accepted","receipt":{"delivery":"admitted_submitted"}}}`), nil
 	case "terminal close":
 		h := flag("--terminal")
 		c.r.Update(func(w *World) {

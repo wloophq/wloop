@@ -105,7 +105,7 @@ func (p *Provider) build(ctx context.Context, snap *wsdomain.Snapshot) (*world, 
 	for _, ws := range snap.Workspaces {
 		w.spaces[ws.ID] = ws
 	}
-	for _, t := range snap.Terminals {
+	for _, t := range snap.Processes() {
 		id, known, err := svc.Registry.(turns.Handles).SessionOf(ctx, t.Manager, t.Handle)
 		if err != nil {
 			return nil, err

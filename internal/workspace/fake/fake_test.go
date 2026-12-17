@@ -30,7 +30,7 @@ func TestObserverMirrorsTheFields(t *testing.T) {
 	if err != nil || len(ws) != 1 || !scope.Complete {
 		t.Fatalf("Workspaces = %v %+v %v", ws, scope, err)
 	}
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

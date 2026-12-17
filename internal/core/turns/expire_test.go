@@ -544,3 +544,42 @@ func TestStartupKeepsATurnWhenTheTerminalReadFails(t *testing.T) {
 		})
 	}
 }
+
+func TestAProcessTheCensusMayLeaveOutIsNotGone(t *testing.T) {
+	s, reg, sc, _ := expireService(t, "chat", "term_1")
+	ctx := context.Background()
+	for _, id := range []string{"chat", "term_1"} {
+		sess, _, _ := reg.Session(ctx, id)
+		sess.Manager, sess.Handle = "orca", id
+		reg.Put(sess)
+	}
+	read := func(at time.Time, mayRun bool) {
+		sc.complete(at, "rt")
+		sc.reading.MayRun = map[string]func(string, string) bool{"orca": func(handle, workspaceID string) bool {
+			return mayRun && handle == "chat" && workspaceID == cleanupWS
+		}}
+	}
+	read(t0, true)
+	gone(t, s, reg)
+	read(t0.Add(s.FastJob), true)
+	if got := gone(t, s, reg); !slices.Equal(got, []string{"term_1"}) {
+		t.Fatalf("gone %v, want term_1 alone: the census may leave the chat out", got)
+	}
+	if lingers, err := s.ProcessLingers(ctx, "chat"); err != nil || !lingers {
+		t.Fatalf("ProcessLingers = %v, %v", lingers, err)
+	}
+	if err := s.MarkDormant(ctx, "chat"); !refusal(err, "incomplete") {
+		t.Fatalf("MarkDormant = %v", err)
+	}
+	rep, err := s.Reconcile(ctx, true)
+	if err != nil || !slices.Equal(rep.GoneSessions, []string{"term_1"}) {
+		t.Fatalf("a restart found %v gone, %v", rep.GoneSessions, err)
+	}
+
+	read(t0.Add(2*s.FastJob), false)
+	gone(t, s, reg)
+	read(t0.Add(3*s.FastJob), false)
+	if got := gone(t, s, reg); !slices.Equal(got, []string{"chat", "term_1"}) {
+		t.Fatalf("gone %v, want the chat too once the census covers it", got)
+	}
+}

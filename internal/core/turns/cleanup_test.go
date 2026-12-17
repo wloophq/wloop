@@ -77,6 +77,22 @@ func TestKeepSessions(t *testing.T) {
 		}
 	})
 
+	t.Run("a session that named no workspace takes its process's", func(t *testing.T) {
+		s, store, reg, sess, _ := newService(t)
+		lost := loopSession("term_1")
+		lost.WorkspaceID, lost.Managed = "", false
+		cleanupCase{sess: lost}.put(reg, store, sess)
+		keep(t, s)
+		if cur, _, _ := reg.Session(ctx, "term_1"); cur.WorkspaceID != cleanupWS || cur.Worktree != lost.Worktree || cur.Managed {
+			t.Fatalf("session %+v", cur)
+		}
+		events := len(reg.Events())
+		keep(t, s)
+		if n := len(reg.Events()); n != events {
+			t.Fatalf("a placed session was placed again: %+v", reg.Events()[events:])
+		}
+	})
+
 	t.Run("a later done transition clears IdleSince", func(t *testing.T) {
 		s, store, reg, sess, _ := newService(t)
 		cleanupCase{sess: idleFor(2 * time.Hour), stateSince: t0.Add(-30 * time.Minute)}.put(reg, store, sess)

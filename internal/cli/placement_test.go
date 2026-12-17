@@ -312,3 +312,32 @@ func TestAWokenSessionStoppedOnAQuestionStaysOpenAndSaysWhich(t *testing.T) {
 		t.Fatalf("the session waiting on the user was closed: writes\n%s", got)
 	}
 }
+
+func TestANewerSessionWithoutTheToolDoesNotHideTheUnitsOwn(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		output time.Duration
+		opts   roundOptions
+		want   pick
+	}{
+		{"warm", time.Minute, roundOptions{}, pick{handle: "term-loop", verb: verbExisting}},
+		{"warm in a busy workspace", time.Minute, roundOptions{busy: true, keepLive: true}, pick{handle: "term-loop", verb: verbExisting}},
+		{"cold", 2 * time.Hour, roundOptions{}, pick{handle: "term-ws-rev", verb: verbNoMCP, writes: "session ws-rev"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := warmReviewWorkspace()
+			te := newTestEnv(t, m)
+			te.gh.basics = openBasics
+			te.reg.withoutMCP("term-rev")
+			te.registerSession(t, dturn.Session{ID: "loop", Manager: "fake", Handle: "term-loop", WorkspaceID: "ws-rev", Unit: r7.Unit(),
+				StartedAt: testNow.Add(-3 * time.Hour), MCPAt: testNow.Add(-3 * time.Hour)})
+			te.liveTerminals("ws-rev", turns.Terminal{Session: "loop", LastOutput: testNow.Add(-c.output)})
+			p, verb, err := te.session(context.Background(), te.cfg, m.WorkspaceList[0], r7.Unit(), c.opts)
+			got := pick{handle: p.handle, verb: verb, writes: strings.Join(m.Writes, "\n"), err: err}
+			if got != c.want {
+				t.Fatalf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}

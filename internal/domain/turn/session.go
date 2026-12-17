@@ -18,10 +18,12 @@ type Session struct {
 	Managed                               bool
 	StartedAt, MCPAt, IdleSince, ClosedAt time.Time
 	// TypedAt and TypedLine are the loop's last turn typed into the session;
-	// the prompt hook sets PromptSeenAt on every prompt and UserPromptAt on one
-	// that is not that line.
+	// the prompt hook sets PromptSeenAt on every prompt, TypedTakenAt on that
+	// line, which a busy agent takes later than it was typed, and UserPromptAt
+	// on any other.
 	TypedAt      time.Time
 	TypedLine    string
+	TypedTakenAt time.Time
 	UserPromptAt time.Time
 	PromptSeenAt time.Time
 	Unit         unit.Unit `json:",omitzero"`
@@ -74,9 +76,18 @@ func (SessionCodec) Provider() unit.ProviderID { return unit.Session }
 
 func (SessionCodec) Valid(key string) error { return unit.OpaqueCodec{ID: unit.Session}.Valid(key) }
 
+// LoopLineAt is when the loop's last typed line reached the agent: when the
+// agent took it, or when it was typed while the agent has not taken it yet.
+func (s Session) LoopLineAt() time.Time {
+	if s.TypedTakenAt.After(s.TypedAt) {
+		return s.TypedTakenAt
+	}
+	return s.TypedAt
+}
+
 // UserDriven says whether the user drives the session: the loop never typed
 // into it, or the user prompted it after the loop's last typed line, whatever
 // turn of the loop still runs in it.
 func (s Session) UserDriven() bool {
-	return s.TypedAt.IsZero() || s.UserPromptAt.After(s.TypedAt)
+	return s.TypedAt.IsZero() || s.UserPromptAt.After(s.LoopLineAt())
 }

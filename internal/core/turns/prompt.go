@@ -10,20 +10,23 @@ import (
 	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
-// TypedEcho is how long after the loop typed a line its prompt hook may
-// arrive and still be the loop's. A line queued behind a busy agent may
-// arrive later: the first prompt after it that matches it is the loop's.
+// TypedEcho is how long after the agent took the line the loop typed the same
+// line is still that prompt, reported again.
 const TypedEcho = 30 * time.Second
 
 // PromptSubmitted notes a prompt the handle's session took, from its prompt
-// hook: the user's, unless it is the line the loop typed within TypedEcho. A
-// session the registry does not know is left alone.
+// hook: the user's, unless it is the line the loop typed last, which the agent
+// takes once, however long the line waited behind its turn and whatever other
+// prompts it took meanwhile. A session the registry does not know is left alone.
 func (s *Service) PromptSubmitted(ctx context.Context, handle, prompt string) error {
 	return s.updateSession(ctx, handle, func(cur *turn.Session, now time.Time) (string, string, string) {
 		cur.PromptSeenAt = now
 		who := "loop"
-		if !loopLine(*cur, prompt, now) {
+		switch {
+		case !loopLine(*cur, prompt, now):
 			cur.UserPromptAt, who = now, "user"
+		case !taken(*cur):
+			cur.TypedTakenAt = now
 		}
 		return KindSessionPrompted, handle + ":" + now.Format(time.RFC3339Nano), who
 	})
@@ -34,7 +37,12 @@ func loopLine(sess turn.Session, prompt string, now time.Time) bool {
 	if typed == "" || typed != strings.TrimSpace(prompt) {
 		return false
 	}
-	return now.Sub(sess.TypedAt).Abs() <= TypedEcho || sess.PromptSeenAt.Before(sess.TypedAt)
+	return !taken(sess) || now.Sub(sess.TypedTakenAt) <= TypedEcho
+}
+
+// taken says whether the agent took the line the loop typed last.
+func taken(sess turn.Session) bool {
+	return !sess.TypedTakenAt.IsZero() && !sess.TypedTakenAt.Before(sess.TypedAt)
 }
 
 // updateSession applies change to the handle's stored session and saves it

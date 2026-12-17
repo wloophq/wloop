@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wloophq/wloop/internal/domain/turn"
 	"github.com/wloophq/wloop/internal/domain/unit"
 	wsdomain "github.com/wloophq/wloop/internal/domain/workspace"
 	"github.com/wloophq/wloop/internal/workspace"
@@ -233,6 +234,28 @@ func TestSetReadMergesSnapshots(t *testing.T) {
 	}
 	if len(snap.Panes) != 1 || snap.Panes[0].Manager != "desktop" {
 		t.Fatalf("panes %+v", snap.Panes)
+	}
+}
+
+type chatPanes struct{ *fake.Manager }
+
+func (c chatPanes) Panes(context.Context) ([]wsdomain.Pane, wsdomain.Scope, error) {
+	return []wsdomain.Pane{{WorkspaceID: "o2", Pane: "chat", State: turn.AgentDone, Process: wsdomain.Terminal{Handle: "chat", WorkspaceID: "o2", Usable: true}},
+		{WorkspaceID: "o1", Pane: "tab:leaf", State: turn.AgentDone}}, wsdomain.Scope{Complete: true}, nil
+}
+
+func TestSetReadNamesTheManagerOfAPanesProcess(t *testing.T) {
+	orca, desktop := twoManagers()
+	s := workspace.NewSet(workspace.NewCached(orca, chatPanes{orca}, time.Minute), workspace.NewCached(desktop, desktop, time.Minute))
+	snap, err := s.Read(context.Background(), wsdomain.PartAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if term, ok := snap.Terminal("chat"); !ok || term.Manager != "orca" {
+		t.Fatalf("process = %+v, %v", term, ok)
+	}
+	if p := snap.Panes[1]; p.Process != (wsdomain.Terminal{}) {
+		t.Fatalf("a pane with no process of its own = %+v", p)
 	}
 }
 

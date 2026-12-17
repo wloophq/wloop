@@ -52,9 +52,9 @@ func TestOpsParamsMatchOrcaCLI(t *testing.T) {
 		{"AgentActivity", func(m *Manager) error { _, err := m.AgentActivity(ctx); return err }, []string{`rpc worktree.ps {"limit":1000}`}},
 		{"Agents", func(m *Manager) error { _, err := m.Agents(ctx); return err }, []string{`rpc worktree.ps {"limit":1000}`}},
 		{"Terminals", func(m *Manager) error { _, err := m.Terminals(ctx, "r1::/wt/a"); return err },
-			[]string{`rpc terminal.list {"includeVisualLayouts":false,"worktree":"id:r1::/wt/a"}`}},
+			[]string{`rpc terminal.list {"includeVisualLayouts":false,"worktree":"id:r1::/wt/a"}`, `rpc worktree.ps {"limit":1000}`}},
 		{"LiveAgentSession", func(m *Manager) error { _, _, err := m.LiveAgentSession(ctx, "r1::/wt/a", "claude"); return err },
-			[]string{`rpc terminal.list {"includeVisualLayouts":false,"worktree":"id:r1::/wt/a"}`}},
+			[]string{`rpc terminal.list {"includeVisualLayouts":false,"worktree":"id:r1::/wt/a"}`, `rpc worktree.ps {"limit":1000}`}},
 		{"SetStatus", func(m *Manager) error { return m.SetStatus(ctx, "a", "in-review") },
 			[]string{`rpc worktree.set {"noParent":false,"workspaceStatus":"in-review","worktree":"id:a"}`}},
 		{"SetCard", func(m *Manager) error { return m.SetCard(ctx, "a", "needs-me", "asks", true) },
@@ -186,6 +186,7 @@ func TestCLIOnlyOpsSpawn(t *testing.T) {
 		"terminal create": `{"ok":true,"result":{"terminal":{"handle":"term_x"}}}`,
 		"terminal wait":   `{"ok":true,"result":{"wait":{"satisfied":true}}}`,
 		"terminal list":   `{"ok":true,"result":{"terminals":[{"handle":"term_x","agentIdentity":"claude","connected":true,"writable":true,"lastOutputAt":1}]}}`,
+		"worktree ps":     noAgents,
 		"terminal switch": okEmpty,
 		"terminal close":  okEmpty,
 		"worktree rm":     okEmpty,
@@ -223,7 +224,8 @@ func TestCLIOnlyOpsSpawn(t *testing.T) {
 		{Res: meter.Workspace, Field: metertest.Spawns}: 6,
 		{Res: meter.Workspace, Op: "rpc terminal.wait"}: 1,
 		{Res: meter.Workspace, Op: "rpc terminal.list"}: 1,
-		{Res: meter.Workspace}:                          8,
+		{Res: meter.Workspace, Op: "rpc worktree.ps"}:   1,
+		{Res: meter.Workspace}:                          9,
 	})
 }
 

@@ -29,7 +29,7 @@ func TestPanesDecodeOnce(t *testing.T) {
 		{"worktreeId":"c","isActive":false,"agents":[]}
 	]}}`}.metered()
 
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

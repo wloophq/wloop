@@ -1,6 +1,7 @@
 package turns
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -72,6 +73,22 @@ type Census struct {
 	// is attached. ShownFor is per manager.
 	Shown    bool
 	ShownFor map[string]bool
+	// MayRun says, per manager, whether a process its complete census leaves out
+	// may still run.
+	MayRun map[string]func(handle, workspaceID string) bool
+}
+
+// Covers says whether the census lists sess's process if it has one: one it
+// covers and leaves out is gone.
+func (c Census) Covers(sess turn.Session) bool {
+	if !c.CompleteOf(sess.Manager) {
+		return false
+	}
+	may := c.MayRun[sess.Manager]
+	if _, listed := c.Sessions[sess.ID]; listed || may == nil {
+		return true
+	}
+	return !may(cmp.Or(sess.Handle, sess.LastHandle), sess.WorkspaceID)
 }
 
 // ShownOf says whether manager's windows showed some terminal in the census.

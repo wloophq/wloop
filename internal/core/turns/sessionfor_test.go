@@ -89,3 +89,15 @@ func TestLaunchedAndFirstTurnSetTheSessionsUnit(t *testing.T) {
 		t.Fatalf("by hand: %+v", got)
 	}
 }
+
+func TestCapableSessionForSkipsANewerSessionWithoutTheTool(t *testing.T) {
+	s, _, reg, sess, _ := newService(t)
+	reg.Put(turn.Session{ID: "chat", Manager: "orca", WorkspaceID: "ws", Unit: threadA, StartedAt: t0})
+	reg.Put(turn.Session{ID: "desk", Manager: "desktop", WorkspaceID: "ws", Unit: threadA, StartedAt: t0, MCPAt: t0})
+	reg.Put(turn.Session{ID: "loop", Manager: "orca", WorkspaceID: "ws", Unit: threadA, StartedAt: t0.Add(-time.Hour), MCPAt: t0.Add(-time.Hour)})
+	sess.Put("ws", turns.Terminal{Session: "chat"}, turns.Terminal{Session: "desk"}, turns.Terminal{Session: "loop", LastOutput: t0})
+	got, ok, err := s.CapableSessionFor(context.Background(), threadA, "orca", "ws")
+	if err != nil || !ok || got.Session.ID != "loop" || !got.LastOutput.Equal(t0) {
+		t.Fatalf("CapableSessionFor = %+v %v %v", got, ok, err)
+	}
+}
