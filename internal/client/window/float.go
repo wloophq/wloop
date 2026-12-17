@@ -879,8 +879,8 @@ func (c *Controller) placePanel() {
 	c.cfg.Host.ShowFloatPanel(PanelFrame(c.tabFrame, c.placement.Edge, c.panel.w, c.panel.h, c.screens), c.panel.want)
 }
 
-// setPanelSize keeps s for the next launch and tells it to the panel's page
-// while it shows, so a place told just before it arrived does not undo it.
+// setPanelSize keeps s for the panel's next page and the next launch; the
+// page that sent it has it already.
 func (c *Controller) setPanelSize(s PanelSize) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -890,9 +890,6 @@ func (c *Controller) setPanelSize(s PanelSize) {
 	c.panelSize = s
 	if c.cfg.Defaults != nil {
 		SavePanelSize(c.cfg.Defaults, s)
-	}
-	if c.panel.want != "" {
-		c.tellPlaceOfPanel("")
 	}
 }
 

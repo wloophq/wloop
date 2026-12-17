@@ -705,6 +705,88 @@ test("a panel shorter than it may grow shrinks from the height it draws, and gro
   expect(floatState().size.h).toBe(280);
 });
 
+test.each([
+  ["content shorter than the least height", 150, { size: { w: 0, h: 800 } }, "bottom", 0, -5],
+  ["content shorter than the least height, with no height chosen", 150, {}, "bottom", 0, -5],
+  ["a room smaller than the least size", 184, { maxW: 300, maxH: 200, size: { w: 800, h: 700 } }, "bl", 20, -20],
+])("a pull inward that cannot shrink what is drawn keeps the size chosen: %s", async (_, h, at, edge, dx, dy) => {
+  drawnPanel(h as number);
+  const c = await openAt(at as J);
+  await fireEvent.pointerDown(grip(c, edge as string), { button: 0, pointerId: 1 });
+  floatState().resize(dx as number, dy as number);
+  floatState().resized();
+  expect(chosen()).toEqual([]);
+});
+
+test("a drag of the corner along one side leaves the other as it was, however the hand shakes", async () => {
+  drawnPanel();
+  const c = await openAt();
+  await fireEvent.pointerDown(grip(c, "bl"), { button: 0, pointerId: 1 });
+  floatState().resize(-40, -3);
+  floatState().resized();
+  expect(chosen()).toEqual([[500, 0]]);
+  await fireEvent.pointerDown(grip(c, "bl"), { button: 0, pointerId: 1 });
+  floatState().resize(3, -40);
+  floatState().resized();
+  expect(chosen().at(-1)).toEqual([500, 460]);
+});
+
+test("a held handle keeps the panel open: a leave is dropped, and a lost keyboard closes it once the size is kept", async () => {
+  drawnPanel();
+  const c = await openAt();
+  await fireEvent.pointerDown(grip(c, "left"), { button: 0, pointerId: 1 });
+  floatState().resize(-100, 0);
+  floatState().leave();
+  floatState().resized();
+  expect([floatState().mode, chosen()]).toEqual(["panel", [[560, 0]]]);
+  await settle();
+  await fireEvent.pointerDown(grip(c, "left"), { button: 0, pointerId: 1 });
+  floatState().resize(-40, 0);
+  await fireEvent.blur(window);
+  expect(floatState().mode).toBe("panel");
+  floatState().resized();
+  expect([floatState().mode, chosen().at(-1)]).toEqual(["", [600, 0]]);
+});
+
+test("a pinned panel that loses the keyboard under a held handle stays", async () => {
+  drawnPanel();
+  const c = await openAt();
+  floatState().setPinned(true);
+  await fireEvent.pointerDown(grip(c, "left"), { button: 0, pointerId: 1 });
+  floatState().resize(-100, 0);
+  floatState().blur();
+  floatState().resized();
+  expect([floatState().mode, chosen()]).toEqual(["panel", [[560, 0]]]);
+});
+
+test("a place told late does not undo the size the person chose since", async () => {
+  drawnPanel();
+  const c = await openAt();
+  for (const w of [0, 476]) {
+    await fireEvent.keyDown(grip(c, "left"), { key: "ArrowLeft" });
+    floatState().show("panel", { ...PLACE, size: { w, h: 0 } });
+    await settle();
+  }
+  expect(chosen()).toEqual([[476, 0], [492, 0]]);
+  expect(floatState().size.w).toBe(492);
+});
+
+test("the arrow that grows the panel keeps growing it when the free corner changes under a focused handle", async () => {
+  drawnPanel();
+  const c = await openAt({ size: { w: 0, h: 500 } });
+  grip(c, "bottom").focus();
+  await fireEvent.keyDown(grip(c, "bottom"), { key: "ArrowDown" });
+  floatState().show("panel", { ...PLACE, free: "tl" });
+  await settle();
+  drawnPanel(516);
+  await fireEvent.keyDown(grip(c, "top"), { key: "ArrowDown" });
+  expect(chosen()).toEqual([[0, 516], [0, 532]]);
+  grip(c, "top").blur();
+  grip(c, "top").focus();
+  await fireEvent.keyDown(grip(c, "top"), { key: "ArrowDown" });
+  expect(chosen().at(-1)).toEqual([0, 500]);
+});
+
 test("the arrows size the panel from its focused handle in 16px steps and move no item of the queue", async () => {
   served = { title: "Needs you", items: [item(1), item(2)] };
   drawnPanel();
@@ -728,16 +810,17 @@ test("a double click gives back the default of the sides its handle sizes", asyn
   floatState().resize(-3, 0);
   floatState().resized();
   expect(chosen()).toEqual([[0, 500]]);
-  floatState().show("panel", { ...PLACE, size: { w: 600, h: 500 } });
+});
+
+test.each([
+  ["bottom", [600, 0], ["600px", ""]],
+  ["bl", [0, 0], ["460px", ""]],
+])("a double click on the %s handle of a sized panel gives back its default", async (edge, want, draws) => {
+  const c = await openAt({ size: { w: 600, h: 500 } });
+  await fireEvent.dblClick(grip(c, edge));
   await settle();
-  await fireEvent.dblClick(grip(c, "bottom"));
-  expect(chosen().at(-1)).toEqual([600, 0]);
-  floatState().show("panel", { ...PLACE, size: { w: 600, h: 500 } });
-  await settle();
-  await fireEvent.dblClick(grip(c, "bl"));
-  await settle();
-  expect(chosen().at(-1)).toEqual([0, 0]);
-  expect(drawn(c)).toEqual(["460px", ""]);
+  expect(chosen()).toEqual([want]);
+  expect(drawn(c)).toEqual(draws);
 });
 
 test("the edges are separators a person reads and reaches by keyboard, and the corner is the pointer's alone", async () => {

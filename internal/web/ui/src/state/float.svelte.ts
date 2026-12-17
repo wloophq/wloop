@@ -149,11 +149,13 @@ interface Reads {
   turns: boolean;
 }
 
-// Drag is a resize handle held: the edges it moves outward, the size drawn and the size chosen as it was pressed.
+// Drag is a resize handle held: the edges it moves outward, the size drawn and the size chosen as it was pressed, and
+// whether the window lost the keyboard since.
 interface Drag {
   edges: string[];
   drawn: PanelSize;
   from: PanelSize;
+  blurred: boolean;
 }
 
 const marks = {
@@ -168,6 +170,7 @@ const marks = {
   missed: null as Reads | null,
   refiltered: false,
   drag: null as Drag | null,
+  sized: false,
 };
 
 // itemKey names an item across reads, as the menu bar does: its gate, else its task's decision of its kind and
@@ -418,6 +421,7 @@ function pulled(from: PanelSize, drawn: PanelSize, w: number, h: number): PanelS
 // choose takes s as the panel's size and asks the host to keep it unless it was the size already, before.
 function choose(s: PanelSize, before = fl.size): void {
   fl.size = s;
+  marks.sized = true;
   if (s.w !== before.w || s.h !== before.h) floatDeps.post({ type: "float:panelsize", w: s.w, h: s.h });
 }
 
@@ -427,7 +431,7 @@ const drawnOf = (height: number): PanelSize => ({ w: sized(fl.size).w, h: height
 // press starts a resize by the handle on edges of a panel drawn height tall. The host follows the pointer from here,
 // since the window moves under it as the panel grows to the left or up, which the page's own events do not account for.
 function press(grip: string, edges: string[], height: number): void {
-  marks.drag = { edges, drawn: drawnOf(height), from: fl.size };
+  marks.drag = { edges, drawn: drawnOf(height), from: fl.size, blurred: false };
   fl.grip = grip;
   floatDeps.post({ type: "float:resize" });
 }
@@ -437,17 +441,25 @@ function outward(edges: string[], dx: number, dy: number): [number, number] {
   return [edges.includes("left") ? -dx : edges.includes("right") ? dx : 0, edges.includes("top") ? -dy : edges.includes("bottom") ? dy : 0];
 }
 
+// CORNER_SLACK is how far, in px, the corner moves along a side before it sizes it, so a shaky drag along one side
+// leaves the other as it was.
+const CORNER_SLACK = 4;
+
 // resize draws the held panel with the pointer dx and dy from where it pressed the handle.
 function resize(dx: number, dy: number): void {
   const d = marks.drag;
-  if (d) fl.size = pulled(d.from, d.drawn, ...outward(d.edges, dx, dy));
+  if (!d) return;
+  const past = (px: number) => (d.edges.length > 1 && Math.abs(px) < CORNER_SLACK ? 0 : px);
+  fl.size = pulled(d.from, d.drawn, ...outward(d.edges, past(dx), past(dy)));
 }
 
-// resized keeps the size the handle was let go at.
+// resized keeps the size the handle was let go at, then closes a panel that lost the keyboard meanwhile.
 function resized(): void {
   const d = marks.drag;
   endDrag();
-  if (d) choose(fl.size, d.from);
+  if (!d) return;
+  choose(fl.size, d.from);
+  if (d.blurred) leave();
 }
 
 function endDrag(): void {
@@ -468,7 +480,8 @@ function resetSize(sides: (keyof PanelSize)[]): void {
 }
 
 // show shows m in the panel's page, at the place the host gives: the full panel on item's key, else on the item
-// last peeked at, a peek at item, or nothing. The same mode again with no item only takes the new place.
+// last peeked at, a peek at item, or nothing. The same mode again with no item only takes the new place. The size the
+// host kept counts until the person chooses one here, which the host may not have heard of yet.
 function show(m: FloatMode, p?: PanelShow): void {
   if (p && typeof p === "object") {
     takeFilter(p.filter);
@@ -477,7 +490,7 @@ function show(m: FloatMode, p?: PanelShow): void {
       side: SIDES.includes(p.side as PanelPlace["side"]) ? (p.side as PanelPlace["side"]) : "", maxW: size(p.maxW), maxH: size(p.maxH),
       free: CORNERS.includes(p.free as PanelPlace["free"]) ? (p.free as PanelPlace["free"]) : "",
     };
-    if (!marks.drag) fl.size = { w: size(p.size?.w), h: size(p.size?.h) };
+    if (!marks.drag && !marks.sized) fl.size = { w: size(p.size?.w), h: size(p.size?.h) };
   }
   const item = p && typeof p.item === "string" ? p.item : "";
   if (!FLOAT_MODES.includes(m) || (m === fl.mode && !item)) return;
@@ -516,9 +529,15 @@ function close(): void {
   floatDeps.post({ type: "float:close" });
 }
 
-// leave closes a full panel that is not pinned, as the pointer has left both windows or the window lost the keyboard.
+// leave closes a full panel that is neither pinned nor held by a resize handle, as the pointer has left both windows.
 function leave(): void {
-  if (fl.mode === "panel" && !fl.pinned) close();
+  if (fl.mode === "panel" && !fl.pinned && !marks.drag) close();
+}
+
+// blur closes it as the window loses the keyboard, once a handle held is let go.
+function blur(): void {
+  if (marks.drag) marks.drag.blurred = true;
+  else leave();
 }
 
 function move(delta: number): void {
@@ -719,7 +738,7 @@ export function floatState() {
     openPanel,
     close,
     leave,
-    blur: leave,
+    blur,
     askPanel,
     setPinned,
     move,
@@ -739,7 +758,7 @@ export type FloatState = ReturnType<typeof floatState>;
 // resetFloat puts the widget back as the page starts; tests call it between cases.
 export function resetFloat(): void {
   for (const id of Object.values(marks.timers)) timer.clear(id);
-  Object.assign(marks, { seen: new Set<string>(), focus: "", burst: false, retries: 0, queued: null, chain: Promise.resolve(), idle: false, missed: null, refiltered: false, drag: null });
+  Object.assign(marks, { seen: new Set<string>(), focus: "", burst: false, retries: 0, queued: null, chain: Promise.resolve(), idle: false, missed: null, refiltered: false, drag: null, sized: false });
   marks.timers = { peek: undefined, focus: undefined, quiet: undefined, sync: undefined, retry: undefined };
   Object.assign(fl, fresh());
 }

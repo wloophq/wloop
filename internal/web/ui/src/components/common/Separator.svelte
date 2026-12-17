@@ -3,7 +3,8 @@
   import { RESIZE_STEP } from "../../lib/resize";
 
   // A separator that sizes what is beside it: it captures the pointer that presses it until its release, steps with
-  // the arrows and resets with a double click. grow is the arrow that makes it larger.
+  // the arrows and resets with a double click. grow is the arrow that makes it larger, the one it had as the handle took
+  // the focus while it keeps it.
   type Arrow = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
   interface Props extends HTMLAttributes<HTMLDivElement> {
     label: string;
@@ -21,6 +22,8 @@
 
   const OPPOSITE: Record<Arrow, Arrow> = { ArrowLeft: "ArrowRight", ArrowRight: "ArrowLeft", ArrowUp: "ArrowDown", ArrowDown: "ArrowUp" };
   let handle: HTMLDivElement;
+  let held: Arrow | null = $state(null);
+  const larger = $derived(held ?? grow);
 
   function release(e: PointerEvent) {
     if (!handle.hasPointerCapture(e.pointerId)) return;
@@ -41,6 +44,8 @@
   aria-valuemin={min}
   aria-valuemax={max}
   tabindex="0"
+  onfocus={() => (held = grow)}
+  onblur={() => (held = null)}
   onpointerdown={(e) => {
     handle.setPointerCapture(e.pointerId);
     onpress(e);
@@ -52,7 +57,7 @@
   onpointerup={release}
   onpointercancel={release}
   onkeydown={(e) => {
-    const step = e.key === grow ? RESIZE_STEP : e.key === OPPOSITE[grow] ? -RESIZE_STEP : 0;
+    const step = e.key === larger ? RESIZE_STEP : e.key === OPPOSITE[larger] ? -RESIZE_STEP : 0;
     if (!step) return;
     e.preventDefault();
     onstep(step);

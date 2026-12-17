@@ -1144,8 +1144,8 @@ func TestThePanelsSizeSurvivesARestartAndReachesItsPage(t *testing.T) {
 		r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatSize, W: 476, H: 600, Mode: ModePanel}))
 		chosen := PanelSize{W: 5000, H: 480}
 		r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatPanelSize, W: chosen.W, H: chosen.H}))
-		if got := r.host.lastTold(); got.Size != chosen || got.Mode != ModePanel {
-			t.Fatalf("told %+v after the choice, want the shown panel at %+v", got, chosen)
+		if got := r.host.lastTold().Size; got != (PanelSize{}) {
+			t.Fatalf("told its own choice back to the page: %+v", got)
 		}
 		r = open()
 		if got := r.host.lastTold().Size; got != chosen {

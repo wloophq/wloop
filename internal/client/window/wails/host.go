@@ -590,7 +590,7 @@ func (h *host) startGrace() {
 					return
 				}
 				switch {
-				case !h.native.buttonsUp():
+				case h.resizing || !h.native.buttonsUp():
 					h.holdGrace()
 				case h.pointerOverFloat():
 					h.startGrace()

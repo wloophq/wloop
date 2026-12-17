@@ -704,6 +704,32 @@ func TestAResizeLetGoOutsideAsksThePanelToLeave(t *testing.T) {
 	}
 }
 
+// A grace that ends between the button's release and the poll that sees it
+// asks nothing before the page heard the resize is over.
+func TestAGraceEndingAtTheReleaseWaitsForTheResizeToEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tab, panel := &fakeFloat{}, &fakeFloat{}
+		h := openPanelHost(t, tab, panel, shownAt, window.Point{X: 1010, Y: 400})
+		press := func(up bool, at window.Point) {
+			for _, f := range []*fakeFloat{tab, panel} {
+				f.set(func(f *fakeFloat) { f.up, f.at = up, at })
+			}
+		}
+		press(false, window.Point{X: 1010, Y: 400})
+		h.pageMessage(floatPanelName, `{"type":"float:resize"}`, cockpitPanel, true)
+		synctest.Wait()
+		polls := floatGrace/resizePoll + 1
+		time.Sleep(polls*resizePoll - time.Millisecond - floatGrace)
+		h.do(func() { h.pointer(window.FloatPanel, false) })
+		time.Sleep(floatGrace - time.Millisecond)
+		press(true, window.Point{X: 500, Y: 400})
+		time.Sleep(2*time.Millisecond + floatGrace)
+		if ran := ranIn(panel); !slices.Equal(ran, []string{bridgeJS("resized"), bridgeJS("leave")}) {
+			t.Fatalf("ran %q, want the resize over before the leave", ran)
+		}
+	})
+}
+
 // The tab, and a page whose panel does not show, resize nothing.
 func TestOnlyAnOpenPanelResizes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
