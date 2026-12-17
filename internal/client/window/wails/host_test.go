@@ -131,11 +131,12 @@ func TestTheHostCallsTheBrandsGlobal(t *testing.T) {
 	for _, c := range []struct{ got, want string }{
 		{floatPlaceJS(window.FloatPlace{Edge: window.EdgeLeft}), call("place", `{"edge":"left","filter":{"q":""}}`)},
 		{floatPlaceJS(window.FloatPlace{Filter: window.FloatFilter{Q: "@work", Kinds: []string{"answer"}}}), call("place", `{"edge":"","filter":{"q":"@work","kinds":["answer"]}}`)},
-		{panelShowJS(window.PanelPlace{Mode: window.ModePeek, Item: "gate:7", Side: window.SideLeft, MaxW: 1478, MaxH: 911, Filter: window.FloatFilter{Q: "@work"}}),
-			call("show", `"peek",{"item":"gate:7","side":"left","maxW":1478,"maxH":911,"filter":{"q":"@work"}}`)},
-		{panelShowJS(window.PanelPlace{}), call("show", `"",{"item":"","side":"","maxW":0,"maxH":0,"filter":{"q":""}}`)},
+		{panelShowJS(window.PanelPlace{Mode: window.ModePeek, Item: "gate:7", Side: window.SideLeft, MaxW: 1478, MaxH: 911, Free: window.CornerBottomLeft, Size: window.PanelSize{W: 620, H: 480}, Filter: window.FloatFilter{Q: "@work"}}),
+			call("show", `"peek",{"item":"gate:7","side":"left","maxW":1478,"maxH":911,"free":"bl","size":{"w":620,"h":480},"filter":{"q":"@work"}}`)},
+		{panelShowJS(window.PanelPlace{}), call("show", `"",{"item":"","side":"","maxW":0,"maxH":0,"free":"","size":{"w":0,"h":0},"filter":{"q":""}}`)},
 		{bridgeJS("leave"), call("leave", "")},
 		{bridgeJS("blur"), call("blur", "")},
+		{resizeJS(window.Point{X: -12, Y: 4.5}), call("resize", "-12,4.5")},
 	} {
 		if c.got != c.want {
 			t.Errorf("js\n got %s\nwant %s", c.got, c.want)
@@ -149,6 +150,7 @@ type fakeFloat struct {
 	mu     sync.Mutex
 	up     bool
 	frame  window.Rect
+	at     window.Point
 	ran    []string
 	did    []string
 	frames []window.Rect
@@ -169,6 +171,7 @@ func (f *fakeFloat) native() floatNative {
 	return floatNative{
 		buttonsUp: func() bool { return read(func() any { return f.up }).(bool) },
 		frame:     func() window.Rect { return read(func() any { return f.frame }).(window.Rect) },
+		pointer:   func() window.Point { return read(func() any { return f.at }).(window.Point) },
 		run:       func(js string) { f.set(func(f *fakeFloat) { f.ran = append(f.ran, js) }) },
 		load:      func(url string) { f.set(func(f *fakeFloat) { f.did = append(f.did, "load "+url) }) },
 		show:      func() { f.set(func(f *fakeFloat) { f.did = append(f.did, "show") }) },
@@ -543,6 +546,176 @@ func TestThePanelPageHearsItsWindowShowTheFullPanel(t *testing.T) {
 		h.ShowFloatPanel(window.Rect{W: 476, H: 640}, window.ModePanel)
 		if i := shown(); i >= 0 {
 			t.Fatal("a new size of the shown panel told its page again")
+		}
+	})
+}
+
+// openPanelHost is a running host whose full panel shows at frame, with the
+// pointer over it at at, and what ran in its page so far taken.
+func openPanelHost(t *testing.T, tab, panel *fakeFloat, frame window.Rect, at window.Point) *host {
+	t.Helper()
+	for _, f := range []*fakeFloat{tab, panel} {
+		f.set(func(f *fakeFloat) { f.up, f.at = true, at })
+	}
+	panel.set(func(f *fakeFloat) { f.frame = frame })
+	h := runningHost(t, tab, panel, window.Handlers{})
+	h.LoadFloatPanel(cockpitPanel)
+	h.ShowFloatPanel(frame, window.ModePanel)
+	h.do(func() { h.pointer(window.FloatPanel, true) })
+	synctest.Wait()
+	panel.taken()
+	return h
+}
+
+func ranIn(f *fakeFloat) []string {
+	synctest.Wait()
+	ran, _ := f.taken()
+	return ran
+}
+
+var shownAt = window.Rect{X: 1002, Y: 260, W: 476, H: 600}
+
+// While a mouse button is down the panel is never asked to leave, however
+// long the pointer is off both windows; once it is up the panel is asked
+// after the grace when the pointer is off both, and not when it is over one,
+// whether or not AppKit said it came back.
+func TestThePanelIsNotAskedToLeaveWhileAButtonIsDown(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		at    window.Point
+		leave bool
+	}{
+		{"released outside", window.Point{X: 700, Y: 400}, true},
+		{"released over the panel", window.Point{X: 1010, Y: 400}, false},
+		{"released over the tab", window.Point{X: 1490, Y: 300}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tab, panel := &fakeFloat{frame: window.Rect{X: 1478, Y: 260, W: 34, H: 84}}, &fakeFloat{}
+				h := openPanelHost(t, tab, panel, shownAt, window.Point{X: 1010, Y: 400})
+				press := func(up bool, at window.Point) {
+					for _, f := range []*fakeFloat{tab, panel} {
+						f.set(func(f *fakeFloat) { f.up, f.at = up, at })
+					}
+				}
+				press(false, window.Point{X: 700, Y: 400})
+				h.do(func() { h.pointer(window.FloatPanel, false) })
+				time.Sleep(10 * floatGrace)
+				if ran := ranIn(panel); len(ran) != 0 {
+					t.Fatalf("ran %q under a held button", ran)
+				}
+				press(true, c.at)
+				time.Sleep(dropPoll)
+				synctest.Wait()
+				time.Sleep(floatGrace - time.Millisecond)
+				if ran := ranIn(panel); len(ran) != 0 {
+					t.Fatalf("ran %q before the grace after the release passed", ran)
+				}
+				time.Sleep(time.Millisecond)
+				ran := ranIn(panel)
+				if got := slices.Equal(ran, []string{bridgeJS("leave")}); got != c.leave || !c.leave && len(ran) != 0 {
+					t.Fatalf("ran %q, want a leave: %v", ran, c.leave)
+				}
+			})
+		})
+	}
+}
+
+// A button released within the grace, with the pointer back over the panel
+// before AppKit says so, keeps the panel.
+func TestAGraceThatEndsWithThePointerBackOverThePanelAsksNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		panel := &fakeFloat{}
+		h := openPanelHost(t, &fakeFloat{}, panel, shownAt, window.Point{X: 1010, Y: 400})
+		h.do(func() { h.pointer(window.FloatPanel, false) })
+		time.Sleep(2 * floatGrace)
+		if ran := ranIn(panel); len(ran) != 0 {
+			t.Fatalf("ran %q", ran)
+		}
+	})
+}
+
+// A resize the panel's page starts is followed by where the pointer is on
+// the screen, not by the page's own events, until the button is up: the page
+// hears how far the pointer went, only as it moves, and that it was let go.
+// The message goes no further than the host.
+func TestAResizeFollowsThePointerUntilTheButtonIsUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		panel := &fakeFloat{}
+		h := openPanelHost(t, &fakeFloat{}, panel, shownAt, window.Point{X: 1010, Y: 400})
+		h.mu.Lock()
+		h.listening = window.Handlers{OnFloat: func(m window.FloatMessage) { t.Errorf("the controller got %+v", m) }}
+		h.mu.Unlock()
+		move := func(up bool, x, y float64) {
+			panel.set(func(f *fakeFloat) { f.up, f.at = up, window.Point{X: x, Y: y} })
+		}
+		start := func() { h.pageMessage(floatPanelName, `{"type":"float:resize"}`, cockpitPanel, true) }
+		move(false, 1010, 400)
+		start()
+		start()
+		time.Sleep(3 * resizePoll)
+		if ran := ranIn(panel); len(ran) != 0 {
+			t.Fatalf("a still pointer ran %q", ran)
+		}
+		move(false, 900, 420)
+		time.Sleep(3 * resizePoll)
+		if ran := ranIn(panel); !slices.Equal(ran, []string{bridgeJS("resize", -110, 20)}) {
+			t.Fatalf("ran %q, want one move of -110,20", ran)
+		}
+		move(true, 900, 420)
+		time.Sleep(resizePoll)
+		if ran := ranIn(panel); !slices.Equal(ran, []string{bridgeJS("resized")}) {
+			t.Fatalf("ran %q, want the release once", ran)
+		}
+		move(false, 905, 420)
+		start()
+		synctest.Wait()
+		move(false, 910, 420)
+		time.Sleep(resizePoll)
+		if ran := ranIn(panel); !slices.Equal(ran, []string{bridgeJS("resize", 5, 0)}) {
+			t.Fatalf("a second resize ran %q, want 5,0 from its own start", ran)
+		}
+	})
+}
+
+// A resize let go off both windows asks the panel to leave after the grace
+// even when AppKit never said the pointer left; let go over the panel, it
+// stays.
+func TestAResizeLetGoOutsideAsksThePanelToLeave(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		at   window.Point
+		want []string
+	}{
+		{"outside", window.Point{X: 500, Y: 400}, []string{bridgeJS("resized"), bridgeJS("leave")}},
+		{"over the panel", window.Point{X: 1010, Y: 400}, []string{bridgeJS("resized")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				panel := &fakeFloat{}
+				h := openPanelHost(t, &fakeFloat{}, panel, shownAt, c.at)
+				h.pageMessage(floatPanelName, `{"type":"float:resize"}`, cockpitPanel, true)
+				time.Sleep(resizePoll + floatGrace)
+				if ran := ranIn(panel); !slices.Equal(ran, c.want) {
+					t.Fatalf("ran %q, want %q", ran, c.want)
+				}
+			})
+		})
+	}
+}
+
+// The tab, and a page whose panel does not show, resize nothing.
+func TestOnlyAnOpenPanelResizes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tab, panel := &fakeFloat{}, &fakeFloat{}
+		h := runningHost(t, tab, panel, window.Handlers{})
+		h.LoadFloatPanel(cockpitPanel)
+		h.do(func() { h.floatURL = cockpit })
+		h.pageMessage(floatPanelName, `{"type":"float:resize"}`, cockpitPanel, true)
+		h.pageMessage(floatName, `{"type":"float:resize"}`, cockpit, true)
+		time.Sleep(2 * resizePoll)
+		if ran := append(ranIn(panel), ranIn(tab)...); len(ran) != 0 {
+			t.Fatalf("ran %q", ran)
 		}
 	})
 }

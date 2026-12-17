@@ -30,6 +30,14 @@ type Rect struct{ X, Y, W, H float64 }
 func (r Rect) right() float64  { return r.X + r.W }
 func (r Rect) bottom() float64 { return r.Y + r.H }
 
+// Contains says whether p is in r.
+func (r Rect) Contains(p Point) bool {
+	return p.X >= r.X && p.X < r.right() && p.Y >= r.Y && p.Y < r.bottom()
+}
+
+// Point is a point of the screens, in the coordinates of a Rect.
+type Point struct{ X, Y float64 }
+
 // Screen is a screen's frame and its visible frame, without the menu bar and
 // the Dock.
 type Screen struct{ Frame, Visible Rect }
@@ -44,12 +52,23 @@ type FloatPlace struct {
 
 // PanelPlace is what the panel's page is told to show: its Mode, "" to
 // close, the Item to open on or peek at by its key ("" keeps the current
-// one), the Side of the tab it sits on, the room it may fill there, and the
-// filter of the queue it shows.
+// one), the Side of the tab it sits on, the room it may fill there, the Free
+// corner that moves as its size changes, the Size the person chose for the
+// full panel, and the filter of the queue it shows.
 type PanelPlace struct {
 	Mode, Item, Side string
 	MaxW, MaxH       float64
+	Free             string
+	Size             PanelSize
 	Filter           FloatFilter
+}
+
+// PanelSize is the size the person gave the full panel: its width, and the
+// height it may grow to with its content; a zero side is the page's default.
+// The page keeps it inside the room it has, so it may exceed it.
+type PanelSize struct {
+	W float64 `json:"w"`
+	H float64 `json:"h"`
 }
 
 // FloatFilter narrows the queue the floating widget shows: Q is a lens query,
@@ -278,6 +297,22 @@ func PanelFrame(tab Rect, edge string, w, h float64, screens []Screen) Rect {
 	return r
 }
 
+// PanelFree is the corner of the panel PanelFrame places that moves as the
+// panel's size changes; the opposite one stays put.
+func PanelFree(tab Rect, edge string, w, h float64, screens []Screen) string {
+	_, room := PanelRoom(tab, edge, screens)
+	w, h = max(min(w, room.W), 1), max(min(h, room.H), 1)
+	at, smaller := PanelFrame(tab, edge, w, h, screens), PanelFrame(tab, edge, w-1, h-1, screens)
+	vertical, horizontal := "b", "r"
+	if smaller.Y > at.Y {
+		vertical = "t"
+	}
+	if smaller.X > at.X {
+		horizontal = "l"
+	}
+	return vertical + horizontal
+}
+
 // The frame's size before the page sends its own.
 const floatStartW, floatStartH = 112, 32
 
@@ -337,13 +372,35 @@ func LoadFilter(d Defaults) (FloatFilter, bool) {
 	return f.clean(), true
 }
 
+// PanelSizeKey is the defaults key the panel's size is saved under, beside
+// the float's placement.
+var PanelSizeKey = PlacementKey + ".panel"
+
+// SavePanelSize keeps s in d for the next launch.
+func SavePanelSize(d Defaults, s PanelSize) {
+	b, _ := json.Marshal(s)
+	d.SetString(PanelSizeKey, string(b))
+}
+
+// LoadPanelSize is the panel's size saved in d; false when none is, or it
+// does not read.
+func LoadPanelSize(d Defaults) (PanelSize, bool) {
+	var s PanelSize
+	if json.Unmarshal([]byte(d.String(PanelSizeKey)), &s) != nil || s.W < 0 || s.H < 0 {
+		return PanelSize{}, false
+	}
+	return s, true
+}
+
 // The messages the float's pages send the host, and the modes the panel
 // draws in. The tab sends its size (float:size), asks for the panel
 // (float:panel, toggling it on a click) and for a peek at an item that
-// arrived (float:peek); the panel sends its size and mode (float:size) and
-// that it closed (float:close), as it does once as it loads. The tab also
-// says how its last read of the queue went (float:state: ok, offline or
-// failed) whenever it changes. Either opens a route in the main window
+// arrived (float:peek); the panel sends its size and mode (float:size),
+// that it closed (float:close), as it does once as it loads, that the person
+// pressed one of its resize handles (float:resize), which the host follows,
+// and the size they chose, zero sides for the default (float:panelsize). The
+// tab also says how its last read of the queue went (float:state: ok, offline
+// or failed) whenever it changes. Either opens a route in the main window
 // (float:open), hides the widget (float:hide) or sets the filter of the queue
 // it shows (float:filter).
 const (
@@ -355,6 +412,8 @@ const (
 	FloatClose     = "float:close"
 	FloatState     = "float:state"
 	FloatFilterSet = "float:filter"
+	FloatResize    = "float:resize"
+	FloatPanelSize = "float:panelsize"
 	ReadOK         = "ok"
 	ReadOffline    = "offline"
 	ReadFailed     = "failed"
@@ -402,7 +461,9 @@ func ParseFloatMessage(raw string) (FloatMessage, bool) {
 		ok = m.W > 0 && m.H > 0
 	case FloatPeek:
 		ok = m.Item != ""
-	case FloatOpen, FloatHide, FloatOpenPanel, FloatClose:
+	case FloatPanelSize:
+		ok = m.W >= 0 && m.H >= 0
+	case FloatOpen, FloatHide, FloatOpenPanel, FloatClose, FloatResize:
 		ok = true
 	case FloatState:
 		ok = m.Read == ReadOK || m.Read == ReadOffline || m.Read == ReadFailed
@@ -635,12 +696,12 @@ func (c *Controller) floatMessage(m FloatMessage) {
 			c.closePanel()
 			return
 		}
-		c.openPanel(PanelPlace{Mode: ModePanel})
+		c.openPanel(ModePanel, "")
 	case FloatPeek:
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.panel.want != ModePanel {
-			c.openPanel(PanelPlace{Mode: ModePeek, Item: m.Item})
+			c.openPanel(ModePeek, m.Item)
 		}
 	default:
 		c.shared(m)
@@ -715,8 +776,7 @@ func (c *Controller) setFilter(f FloatFilter) {
 	c.tellPlace = true
 	c.placeFloat()
 	if c.panel.want != "" {
-		c.panel.pending = &PanelPlace{Mode: c.panel.want, Side: c.panel.side, MaxW: c.panel.room.W, MaxH: c.panel.room.H, Filter: f}
-		c.tellPanel()
+		c.tellPlaceOfPanel("")
 	}
 	heard := c.filterSet
 	c.mu.Unlock()
@@ -729,7 +789,7 @@ func (c *Controller) setFilter(f FloatFilter) {
 // page was loaded at, whether that page has reported in since, the mode it
 // shows or was asked to show ("" while closed), the request its page has not
 // been told yet, the size it last drew at for that mode (0 until it drew)
-// and the room it was last told.
+// and the side, the room and the free corner it was last told.
 type floatPanel struct {
 	url     string
 	ready   bool
@@ -738,13 +798,14 @@ type floatPanel struct {
 	w, h    float64
 	side    string
 	room    Rect
+	free    string
 }
 
-// openPanel asks the panel window to show p beside the shown tab, loading
-// its page on the first open, or anew at a new address; the page is told
-// once it has reported in, and the window shows at the size it then sends.
-// It runs under c.mu.
-func (c *Controller) openPanel(p PanelPlace) {
+// openPanel asks the panel window to show mode, on item, beside the shown
+// tab, loading its page on the first open, or anew at a new address; the page
+// is told once it has reported in, and the window shows at the size it then
+// sends. It runs under c.mu.
+func (c *Controller) openPanel(mode, item string) {
 	if !c.floatShown || len(c.screens) == 0 || c.dragging {
 		return
 	}
@@ -756,13 +817,33 @@ func (c *Controller) openPanel(p PanelPlace) {
 		c.panel.url, c.panel.ready = u, false
 		c.cfg.Host.LoadFloatPanel(u)
 	}
-	p.Filter = c.filter
-	p.Side, c.panel.room = PanelRoom(c.tabFrame, c.placement.Edge, c.screens)
-	p.MaxW, p.MaxH, c.panel.side = c.panel.room.W, c.panel.room.H, p.Side
-	if p.Mode != c.panel.want {
+	if mode != c.panel.want {
 		c.panel.w, c.panel.h = 0, 0
 	}
-	c.panel.want, c.panel.pending = p.Mode, &p
+	c.panel.want = mode
+	c.seatPanel()
+	c.tellPlaceOfPanel(item)
+}
+
+// seatPanel works out the panel's side, room and free corner beside the tab,
+// and says whether any changed; it runs under c.mu.
+func (c *Controller) seatPanel() bool {
+	side, room := PanelRoom(c.tabFrame, c.placement.Edge, c.screens)
+	free := PanelFree(c.tabFrame, c.placement.Edge, c.panel.w, c.panel.h, c.screens)
+	if side == c.panel.side && room == c.panel.room && free == c.panel.free {
+		return false
+	}
+	c.panel.side, c.panel.room, c.panel.free = side, room, free
+	return true
+}
+
+// tellPlaceOfPanel tells the panel's page what it was asked to show, on item,
+// and the place it has; it runs under c.mu.
+func (c *Controller) tellPlaceOfPanel(item string) {
+	c.panel.pending = &PanelPlace{
+		Mode: c.panel.want, Item: item, Side: c.panel.side, MaxW: c.panel.room.W, MaxH: c.panel.room.H,
+		Free: c.panel.free, Size: c.panelSize, Filter: c.filter,
+	}
 	c.tellPanel()
 }
 
@@ -787,18 +868,32 @@ func (c *Controller) closePanel() {
 }
 
 // placePanel moves a shown panel beside the tab's frame at the size its page
-// last sent, telling the page a room that changed; it runs under c.mu.
+// last sent, telling the page a place that changed; it runs under c.mu.
 func (c *Controller) placePanel() {
 	if c.panel.want == "" || c.panel.w == 0 || len(c.screens) == 0 {
 		return
 	}
-	side, room := PanelRoom(c.tabFrame, c.placement.Edge, c.screens)
-	if side != c.panel.side || room != c.panel.room {
-		c.panel.side, c.panel.room = side, room
-		c.panel.pending = &PanelPlace{Mode: c.panel.want, Side: side, MaxW: room.W, MaxH: room.H, Filter: c.filter}
-		c.tellPanel()
+	if c.seatPanel() {
+		c.tellPlaceOfPanel("")
 	}
 	c.cfg.Host.ShowFloatPanel(PanelFrame(c.tabFrame, c.placement.Edge, c.panel.w, c.panel.h, c.screens), c.panel.want)
+}
+
+// setPanelSize keeps s for the next launch and tells it to the panel's page
+// while it shows, so a place told just before it arrived does not undo it.
+func (c *Controller) setPanelSize(s PanelSize) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s == c.panelSize {
+		return
+	}
+	c.panelSize = s
+	if c.cfg.Defaults != nil {
+		SavePanelSize(c.cfg.Defaults, s)
+	}
+	if c.panel.want != "" {
+		c.tellPlaceOfPanel("")
+	}
 }
 
 // panelMessage follows the panel's page: its first message says it loaded,
@@ -830,6 +925,10 @@ func (c *Controller) panelMessage(m FloatMessage) {
 		return
 	}
 	c.mu.Unlock()
+	if m.Kind == FloatPanelSize {
+		c.setPanelSize(PanelSize{W: m.W, H: m.H})
+		return
+	}
 	c.shared(m)
 }
 

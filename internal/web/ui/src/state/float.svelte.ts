@@ -1,4 +1,5 @@
 import { KIND } from "../lib/routes";
+import { bounded, stretched, type Bounds } from "../lib/resize";
 import type { J } from "../lib/util";
 import { APIError, getJSON } from "./api";
 import { state } from "./store.svelte";
@@ -73,13 +74,27 @@ function queueURL(f: FloatFilter): string {
   return qs ? FLOAT_QUEUE + "?" + qs : FLOAT_QUEUE;
 }
 
-// PanelPlace is where the host puts the panel's window: on which side of the tab, and the room it may fill there,
-// 0 until the host names one.
+// PanelPlace is where the host puts the panel's window: on which side of the tab, the room it may fill there, 0 until
+// the host names one, and the free corner, the one that moves as the panel's size changes.
 export interface PanelPlace {
   side: "" | "left" | "right" | "above" | "below";
   maxW: number;
   maxH: number;
+  free: "" | "tl" | "tr" | "bl" | "br";
 }
+
+// PanelSize is the size the person gave the full panel, which the host keeps: its width, and the height it may grow to
+// with its content; 0 for the default.
+export interface PanelSize {
+  w: number;
+  h: number;
+}
+
+// The full panel's width until the person gives it one, and the least each side may measure.
+export const PANEL_W = 460;
+export const PANEL_MIN: PanelSize = { w: 360, h: 240 };
+// PANEL_MARGIN is what the page draws around the panel, inside its window, on both sides of each axis.
+const PANEL_MARGIN = 16;
 
 // floatDeps are what the widget reaches beyond its state: resolving an item's gate, running any other primary,
 // opening an item's unit at its source, posting a message to the window that hosts it, asking for a peek at an
@@ -115,7 +130,9 @@ const fresh = () => ({
   peeking: false,
   pinned: false,
   place: { edge: "" } as FloatPlace,
-  room: { side: "", maxW: 0, maxH: 0 } as PanelPlace,
+  room: { side: "", maxW: 0, maxH: 0, free: "" } as PanelPlace,
+  size: { w: 0, h: 0 } as PanelSize,
+  grip: "",
   read: "ok" as FloatRead,
   turnsFailed: false,
   loaded: false,
@@ -132,6 +149,13 @@ interface Reads {
   turns: boolean;
 }
 
+// Drag is a resize handle held: the edges it moves outward, the size drawn and the size chosen as it was pressed.
+interface Drag {
+  edges: string[];
+  drawn: PanelSize;
+  from: PanelSize;
+}
+
 const marks = {
   seen: new Set<string>(),
   focus: "",
@@ -143,6 +167,7 @@ const marks = {
   idle: false,
   missed: null as Reads | null,
   refiltered: false,
+  drag: null as Drag | null,
 };
 
 // itemKey names an item across reads, as the menu bar does: its gate, else its task's decision of its kind and
@@ -364,14 +389,95 @@ function setFilter(f: FloatFilter): void {
 }
 
 const SIDES: readonly PanelPlace["side"][] = ["left", "right", "above", "below"];
+const CORNERS: readonly PanelPlace["free"][] = ["tl", "tr", "bl", "br"];
+
+// PanelShow is what the host sends with a mode to show: the item, the place, the size it keeps and the filter.
+export type PanelShow = Partial<PanelPlace> & { item?: string; size?: PanelSize; filter?: FloatFilter };
+
+// boundsOf is how small and how large each side of the panel may be in the room it has.
+function boundsOf(): { w: Bounds; h: Bounds } {
+  const w = Math.floor(fl.room.maxW || window.screen.availWidth) - PANEL_MARGIN;
+  const h = Math.floor(fl.room.maxH || window.screen.availHeight) - PANEL_MARGIN;
+  return { w: { min: Math.min(PANEL_MIN.w, w), max: w }, h: { min: Math.min(PANEL_MIN.h, h), max: h } };
+}
+
+// sized is the size s draws in the room: its width, and the most its height may be.
+function sized(s: PanelSize): PanelSize {
+  const b = boundsOf();
+  return { w: bounded(s.w || PANEL_W, b.w), h: s.h ? bounded(s.h, b.h) : b.h.max };
+}
+
+// pulled is the size chosen as edges of a panel drawn at drawn move by px outward each, from the size from.
+function pulled(from: PanelSize, drawn: PanelSize, w: number, h: number): PanelSize {
+  const b = boundsOf();
+  const wide = stretched(from.w || PANEL_W, drawn.w, w, b.w);
+  const tall = stretched(from.h || Infinity, drawn.h, h, b.h);
+  return { w: w && wide !== (from.w || PANEL_W) ? wide : from.w, h: Number.isFinite(tall) ? tall : 0 };
+}
+
+// choose takes s as the panel's size and asks the host to keep it unless it was the size already, before.
+function choose(s: PanelSize, before = fl.size): void {
+  fl.size = s;
+  if (s.w !== before.w || s.h !== before.h) floatDeps.post({ type: "float:panelsize", w: s.w, h: s.h });
+}
+
+// drawnOf is the size the panel draws at now, height tall.
+const drawnOf = (height: number): PanelSize => ({ w: sized(fl.size).w, h: height });
+
+// press starts a resize by the handle on edges of a panel drawn height tall. The host follows the pointer from here,
+// since the window moves under it as the panel grows to the left or up, which the page's own events do not account for.
+function press(grip: string, edges: string[], height: number): void {
+  marks.drag = { edges, drawn: drawnOf(height), from: fl.size };
+  fl.grip = grip;
+  floatDeps.post({ type: "float:resize" });
+}
+
+// outward is how far each side of a panel grows as its edges move by dx and dy.
+function outward(edges: string[], dx: number, dy: number): [number, number] {
+  return [edges.includes("left") ? -dx : edges.includes("right") ? dx : 0, edges.includes("top") ? -dy : edges.includes("bottom") ? dy : 0];
+}
+
+// resize draws the held panel with the pointer dx and dy from where it pressed the handle.
+function resize(dx: number, dy: number): void {
+  const d = marks.drag;
+  if (d) fl.size = pulled(d.from, d.drawn, ...outward(d.edges, dx, dy));
+}
+
+// resized keeps the size the handle was let go at.
+function resized(): void {
+  const d = marks.drag;
+  endDrag();
+  if (d) choose(fl.size, d.from);
+}
+
+function endDrag(): void {
+  marks.drag = null;
+  fl.grip = "";
+}
+
+// stepSize moves edge by px outward, from a panel drawn height tall.
+function stepSize(edge: "w" | "h", px: number, height: number): void {
+  choose(pulled(fl.size, drawnOf(height), edge === "w" ? px : 0, edge === "h" ? px : 0));
+}
+
+// resetSize gives sides back their default, ending a resize under way.
+function resetSize(sides: (keyof PanelSize)[]): void {
+  const before = marks.drag ? marks.drag.from : fl.size;
+  endDrag();
+  choose({ w: sides.includes("w") ? 0 : before.w, h: sides.includes("h") ? 0 : before.h }, before);
+}
 
 // show shows m in the panel's page, at the place the host gives: the full panel on item's key, else on the item
 // last peeked at, a peek at item, or nothing. The same mode again with no item only takes the new place.
-function show(m: FloatMode, p?: Partial<PanelPlace> & { item?: string; filter?: FloatFilter }): void {
+function show(m: FloatMode, p?: PanelShow): void {
   if (p && typeof p === "object") {
     takeFilter(p.filter);
     const size = (n: unknown) => (typeof n === "number" && n > 0 ? n : 0);
-    fl.room = { side: SIDES.includes(p.side as PanelPlace["side"]) ? (p.side as PanelPlace["side"]) : "", maxW: size(p.maxW), maxH: size(p.maxH) };
+    fl.room = {
+      side: SIDES.includes(p.side as PanelPlace["side"]) ? (p.side as PanelPlace["side"]) : "", maxW: size(p.maxW), maxH: size(p.maxH),
+      free: CORNERS.includes(p.free as PanelPlace["free"]) ? (p.free as PanelPlace["free"]) : "",
+    };
+    if (!marks.drag) fl.size = { w: size(p.size?.w), h: size(p.size?.h) };
   }
   const item = p && typeof p.item === "string" ? p.item : "";
   if (!FLOAT_MODES.includes(m) || (m === fl.mode && !item)) return;
@@ -400,6 +506,7 @@ function shown(): void {
 // shut shows nothing, unpinned, as the host hid the window.
 function shut(): void {
   endPeek();
+  endDrag();
   Object.assign(fl, { mode: "", peekKey: "", pinned: false });
 }
 
@@ -561,6 +668,20 @@ export function floatState() {
     get room(): PanelPlace {
       return fl.room;
     },
+    // size is the size the person gave the panel, drawn the one it has in its room, and bounds what each side may be.
+    get size(): PanelSize {
+      return fl.size;
+    },
+    get drawn(): PanelSize {
+      return sized(fl.size);
+    },
+    get bounds(): { w: Bounds; h: Bounds } {
+      return boundsOf();
+    },
+    // grip is the resize handle held, "" for none.
+    get grip(): string {
+      return fl.grip;
+    },
     get busy(): boolean {
       return fl.busy;
     },
@@ -590,6 +711,11 @@ export function floatState() {
     releasePeek,
     show,
     shown,
+    press,
+    resize,
+    resized,
+    stepSize,
+    resetSize,
     openPanel,
     close,
     leave,
@@ -613,7 +739,7 @@ export type FloatState = ReturnType<typeof floatState>;
 // resetFloat puts the widget back as the page starts; tests call it between cases.
 export function resetFloat(): void {
   for (const id of Object.values(marks.timers)) timer.clear(id);
-  Object.assign(marks, { seen: new Set<string>(), focus: "", burst: false, retries: 0, queued: null, chain: Promise.resolve(), idle: false, missed: null, refiltered: false });
+  Object.assign(marks, { seen: new Set<string>(), focus: "", burst: false, retries: 0, queued: null, chain: Promise.resolve(), idle: false, missed: null, refiltered: false, drag: null });
   marks.timers = { peek: undefined, focus: undefined, quiet: undefined, sync: undefined, retry: undefined };
   Object.assign(fl, fresh());
 }

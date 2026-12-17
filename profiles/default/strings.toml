@@ -802,6 +802,8 @@
 "Filter the queue" = "Filter the queue"
 "Decision kinds" = "Decision kinds"
 "Pin" = "Pin"
+"Resize the panel's width" = "Resize the panel's width"
+"Resize the panel's height" = "Resize the panel's height"
 "Offline" = "Offline"
 "The daemon is not answering." = "The daemon is not answering."
 "Agents" = "Agents"

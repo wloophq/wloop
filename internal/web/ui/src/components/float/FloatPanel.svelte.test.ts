@@ -573,3 +573,200 @@ test("the panel's header filters the queue by a lens query and by kind, tells th
   expect((c.querySelector(".fl-filter input") as HTMLInputElement).value).toBe("@work");
   expect(filters()).toHaveLength(2);
 });
+
+// The panel draws 460 by 500 wherever its width is not chosen, since happy-dom lays nothing out.
+const drawnPanel = (h = 500) =>
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ width: 460, height: h, x: 0, y: 0, top: 0, left: 0, right: 460, bottom: h, toJSON: () => ({}) }) as DOMRect);
+const chosen = () => posted.filter((m) => m.type === "float:panelsize").map((m) => [m.w, m.h]);
+const pressed = () => posted.filter((m) => m.type === "float:resize").length;
+const grip = (c: Element, edge: string) => c.querySelector(`.fl-grip[data-edge="${edge}"]`) as HTMLElement;
+const grips = (c: Element) => [...c.querySelectorAll(".fl-grip")].map((g) => (g as HTMLElement).dataset.edge);
+const drawn = (c: Element) => ["--fl-panel-w", "--fl-panel-h"].map((v) => flRoot(c).style.getPropertyValue(v));
+const PLACE = { side: "left", maxW: 1400, maxH: 900, free: "bl" } as const;
+const openAt = async (p: J = {}) => {
+  await floatLoad();
+  const c = render(FloatPanel).container;
+  floatState().show("panel", { ...PLACE, ...p });
+  await settle();
+  return c;
+};
+
+test.each([
+  ["left", "bl", ["left", "bottom", "bl"]],
+  ["left", "tl", ["left", "top", "tl"]],
+  ["right", "br", ["right", "bottom", "br"]],
+  ["right", "tr", ["right", "top", "tr"]],
+  ["above", "tl", ["left", "top", "tl"]],
+  ["above", "tr", ["right", "top", "tr"]],
+  ["below", "bl", ["left", "bottom", "bl"]],
+  ["below", "br", ["right", "bottom", "br"]],
+])("on the tab's %s with the %s corner free, the panel is sized from the edges that move", async (side, free, want) => {
+  const c = await openAt({ side, free });
+  expect(grips(c)).toEqual(want);
+});
+
+test("a peek, and a panel the host names no free corner of, have no handle", async () => {
+  const c = await openAt({ free: "" });
+  expect(grips(c)).toEqual([]);
+  floatState().show("");
+  floatState().show("peek", { item: itemKey(item(1)), ...PLACE });
+  await settle();
+  expect(grips(c)).toEqual([]);
+});
+
+test.each([
+  ["left", "bl", -100, 30, ["560px", ""]],
+  ["right", "br", 100, 30, ["560px", ""]],
+  ["bottom", "bl", -100, -30, ["460px", "470px"]],
+  ["top", "tl", -100, 30, ["460px", "470px"]],
+  ["bl", "bl", -100, -30, ["560px", "470px"]],
+  ["tr", "tr", -40, 30, ["420px", "470px"]],
+])("the %s handle follows the pointer the host reads and tells the host the size once let go", async (edge, free, dx, dy, want) => {
+  drawnPanel();
+  const c = await openAt({ free });
+  await fireEvent.pointerDown(grip(c, edge), { button: 0, pointerId: 1 });
+  expect([pressed(), grip(c, edge).hasAttribute("data-dragging")]).toEqual([1, true]);
+  floatState().resize(dx / 2, dy / 2);
+  floatState().resize(dx, dy);
+  await settle();
+  expect(drawn(c)).toEqual(want);
+  expect(chosen()).toEqual([]);
+  floatState().resized();
+  await settle();
+  expect(chosen()).toEqual([want.map((v) => (v === "460px" ? 0 : parseInt(v) || 0))]);
+  expect(grip(c, edge).hasAttribute("data-dragging")).toBe(false);
+  floatState().resize(-300, -300);
+  await settle();
+  expect(drawn(c)).toEqual(want);
+});
+
+test("a press that goes nowhere, or of another button, keeps the size as it was", async () => {
+  drawnPanel();
+  const c = await openAt();
+  await fireEvent.pointerDown(grip(c, "left"), { button: 0, pointerId: 1 });
+  floatState().resized();
+  await fireEvent.pointerDown(grip(c, "bl"), { button: 2, pointerId: 1 });
+  floatState().resize(-50, 50);
+  await settle();
+  expect([pressed(), chosen(), drawn(c)]).toEqual([1, [], ["460px", ""]]);
+});
+
+test("the handle keeps the direction it was pressed in when the free corner changes under it, and a place told meanwhile does not undo the drag", async () => {
+  drawnPanel();
+  const c = await openAt({ size: { w: 500, h: 600 } });
+  await fireEvent.pointerDown(grip(c, "bl"), { button: 0, pointerId: 1 });
+  floatState().resize(-100, -100);
+  floatState().show("panel", { ...PLACE, free: "tl", size: { w: 500, h: 600 } });
+  floatState().resize(-110, -110);
+  await settle();
+  expect(drawn(c)).toEqual(["610px", "390px"]);
+  floatState().resized();
+  expect(chosen()).toEqual([[610, 390]]);
+});
+
+test("the size the host kept is drawn inside the room, the room winning over the least size, and is not told back", async () => {
+  const c = await openAt({ size: { w: 5000, h: 5000 } });
+  expect(drawn(c)).toEqual(["1384px", "884px"]);
+  for (const [room, size, want] of [
+    [{ maxW: 1000, maxH: 700 }, { w: 5000, h: 5000 }, ["984px", "684px"]],
+    [{ maxW: 1000, maxH: 700 }, { w: 100, h: 100 }, ["360px", "240px"]],
+    [{ maxW: 300, maxH: 200 }, { w: 600, h: 600 }, ["284px", "184px"]],
+    [{ maxW: 1000, maxH: 700 }, { w: 0, h: 0 }, ["460px", ""]],
+    [{ maxW: 1000, maxH: 700 }, { w: "wide", h: -4 }, ["460px", ""]],
+  ] as [J, J, string[]][]) {
+    floatState().show("panel", { ...PLACE, ...room, size });
+    await settle();
+    expect(drawn(c)).toEqual(want);
+  }
+  expect(chosen()).toEqual([]);
+});
+
+test("pulling a panel the room already holds back outward keeps the larger size chosen, and sizing one side keeps the other", async () => {
+  drawnPanel(684);
+  const c = await openAt({ maxW: 700, maxH: 700, size: { w: 900, h: 800 } });
+  await fireEvent.pointerDown(grip(c, "bl"), { button: 0, pointerId: 1 });
+  floatState().resize(-50, 50);
+  floatState().resized();
+  expect(chosen()).toEqual([]);
+  await fireEvent.pointerDown(grip(c, "left"), { button: 0, pointerId: 1 });
+  floatState().resize(84, 0);
+  floatState().resized();
+  await settle();
+  expect(chosen()).toEqual([[600, 800]]);
+});
+
+test("a panel shorter than it may grow shrinks from the height it draws, and grows only its limit", async () => {
+  drawnPanel(300);
+  const c = await openAt({ size: { w: 0, h: 600 } });
+  await fireEvent.pointerDown(grip(c, "bottom"), { button: 0, pointerId: 1 });
+  floatState().resize(0, 50);
+  expect(floatState().size.h).toBe(600);
+  floatState().resize(0, -20);
+  expect(floatState().size.h).toBe(280);
+});
+
+test("the arrows size the panel from its focused handle in 16px steps and move no item of the queue", async () => {
+  served = { title: "Needs you", items: [item(1), item(2)] };
+  drawnPanel();
+  const c = await openAt({ free: "tl" });
+  const value = (edge: string) => Number(grip(c, edge).getAttribute("aria-valuenow"));
+  expect([value("left"), value("top")]).toEqual([460, 884]);
+  for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowUp"]) await fireEvent.keyDown(grip(c, "left"), { key });
+  expect(chosen()).toEqual([[476, 0], [492, 0], [476, 0]]);
+  expect(floatState().current).toBe(1);
+  await fireEvent.keyDown(grip(c, "top"), { key: "ArrowDown" });
+  expect(chosen().at(-1)).toEqual([476, 484]);
+  expect(value("top")).toBe(484);
+  expect(floatState().current).toBe(1);
+});
+
+test("a double click gives back the default of the sides its handle sizes", async () => {
+  const c = await openAt({ size: { w: 600, h: 500 } });
+  await fireEvent.pointerDown(grip(c, "left"), { button: 0, pointerId: 1 });
+  floatState().resize(-3, 0);
+  await fireEvent.dblClick(grip(c, "left"));
+  floatState().resize(-3, 0);
+  floatState().resized();
+  expect(chosen()).toEqual([[0, 500]]);
+  floatState().show("panel", { ...PLACE, size: { w: 600, h: 500 } });
+  await settle();
+  await fireEvent.dblClick(grip(c, "bottom"));
+  expect(chosen().at(-1)).toEqual([600, 0]);
+  floatState().show("panel", { ...PLACE, size: { w: 600, h: 500 } });
+  await settle();
+  await fireEvent.dblClick(grip(c, "bl"));
+  await settle();
+  expect(chosen().at(-1)).toEqual([0, 0]);
+  expect(drawn(c)).toEqual(["460px", ""]);
+});
+
+test("the edges are separators a person reads and reaches by keyboard, and the corner is the pointer's alone", async () => {
+  const c = await openAt({ maxW: 1000 });
+  const attrs = (edge: string) => ["role", "aria-orientation", "aria-label", "aria-valuemin", "aria-valuemax", "tabindex"].map((a) => grip(c, edge).getAttribute(a));
+  expect(attrs("left")).toEqual(["separator", "vertical", "Resize the panel's width", "360", "984", "0"]);
+  expect(attrs("bottom")).toEqual(["separator", "horizontal", "Resize the panel's height", "240", "884", "0"]);
+  expect([grip(c, "bl").getAttribute("aria-hidden"), grip(c, "bl").hasAttribute("tabindex")]).toEqual(["true", false]);
+});
+
+test("every handle marks the pointer over it, as the host's pointer events reach a float that is not key", async () => {
+  const c = await openAt();
+  for (const edge of ["left", "bottom", "bl"]) {
+    await fireEvent.pointerEnter(grip(c, edge));
+    expect(grip(c, edge).hasAttribute("data-hover")).toBe(true);
+    await fireEvent.pointerLeave(grip(c, edge));
+    expect(grip(c, edge).hasAttribute("data-hover")).toBe(false);
+  }
+});
+
+test("a panel closed under a held handle ends the drag and keeps the size it had", async () => {
+  drawnPanel();
+  const c = await openAt({ size: { w: 600, h: 0 } });
+  await fireEvent.pointerDown(grip(c, "left"), { button: 0, pointerId: 1 });
+  floatState().resize(-40, 0);
+  await fireEvent.keyDown(window, { key: "Escape" });
+  floatState().show("panel", { ...PLACE, size: { w: 600, h: 0 } });
+  floatState().resize(-90, 0);
+  floatState().resized();
+  await settle();
+  expect([drawn(c), chosen()]).toEqual([["600px", ""], []]);
+});

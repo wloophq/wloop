@@ -49,11 +49,16 @@ test("the panel's bridge shows what the host says, and its page never asks for a
   const win: Record<string, unknown> = { webkit: { messageHandlers: { external: { postMessage: (m: string) => sent.push(m) } } } };
   const bridge = installFloat(win, "panel");
   expect(win[FLOAT_BRIDGE]).toBe(bridge);
-  bridge.show("panel", { side: "below", maxW: 1512, maxH: 600 });
-  expect([floatState().mode, floatState().room]).toEqual(["panel", { side: "below", maxW: 1512, maxH: 600 }]);
+  bridge.show("panel", { side: "below", maxW: 1512, maxH: 600, free: "br" });
+  expect([floatState().mode, floatState().room]).toEqual(["panel", { side: "below", maxW: 1512, maxH: 600, free: "br" }]);
+  floatState().press("left", ["left"], 300);
+  bridge.resize(-20, 0);
+  expect(floatState().size).toEqual({ w: 480, h: 0 });
+  bridge.resized();
+  expect(floatState().grip).toBe("");
   floatDeps.peek({ gate: { id: 7 } });
   bridge.leave();
-  expect([floatState().mode, sent]).toEqual(["", ['{"type":"float:close"}']]);
+  expect([floatState().mode, sent]).toEqual(["", ['{"type":"float:resize"}', '{"type":"float:panelsize","w":480,"h":0}', '{"type":"float:close"}']]);
 });
 
 test("a drag whose release never reaches the page drops on the host's next place, and a new drag never piles listeners", () => {

@@ -2,12 +2,13 @@ import { brand } from "../../brand";
 import { conventionalLabel, tally, type Label, type LabelCount } from "../../lib/conventional";
 import { t } from "../../lib/i18n.svelte";
 import { isSet, safeURL, type J } from "../../lib/util";
-import { floatDeps, floatIdleWhileHidden, floatState, itemKey, openRoute, taskRoute, type FloatFilter, type FloatMode, type FloatPlace, type PanelPlace } from "../../state/float.svelte";
+import { floatDeps, floatIdleWhileHidden, floatState, itemKey, openRoute, taskRoute, type FloatMode, type FloatPlace, type PanelShow } from "../../state/float.svelte";
 import { queueDeps, queueResolve, queueUnit, queueVerb, unitLink } from "../screens/queue";
 
 // The floating widget's ends: resolving an item through the gates endpoint, and the bridge to the window that
 // hosts each of its two pages. The host calls window[FLOAT_BRIDGE]: the tab's place, and the panel's show, leave as
-// the pointer has left both windows, and blur as its window resigns key; each page posts JSON messages through the
+// the pointer has left both windows, blur as its window resigns key, and resize and resized as the pointer holding a
+// resize handle moves and lets go; each page posts JSON messages through the
 // Wails runtime's message handler, which a plain browser lacks, so there they go nowhere.
 
 // FLOAT_BRIDGE is the window property the host calls: the brand's command followed by Float.
@@ -24,8 +25,10 @@ export interface TabBridge {
 }
 
 export interface PanelBridge {
-  show: (m: FloatMode, p?: Partial<PanelPlace> & { item?: string; filter?: FloatFilter }) => void;
+  show: (m: FloatMode, p?: PanelShow) => void;
   shown: () => void;
+  resize: (dx: number, dy: number) => void;
+  resized: () => void;
   leave: () => void;
   blur: () => void;
 }
@@ -141,7 +144,7 @@ export function installFloat(win: J, role: FloatRole): TabBridge | PanelBridge {
             f.setPlace(p);
           },
         }
-      : { show: (m, p) => f.show(m, p), shown: () => f.shown(), leave: () => f.leave(), blur: () => f.blur() };
+      : { show: (m, p) => f.show(m, p), shown: () => f.shown(), resize: (dx, dy) => f.resize(dx, dy), resized: () => f.resized(), leave: () => f.leave(), blur: () => f.blur() };
   win[FLOAT_BRIDGE] = bridge;
   floatDeps.resolve = floatResolve;
   floatDeps.run = floatRun;

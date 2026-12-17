@@ -27,6 +27,7 @@ func cockpitURL(route string) (string, error) {
 type fakeHost struct {
 	mu       sync.Mutex
 	calls    []string
+	told     PanelPlace
 	listened *Handlers
 	listen   error
 }
@@ -58,8 +59,19 @@ func (h *fakeHost) PlaceFloat(p FloatPlace) {
 }
 func (h *fakeHost) LoadFloatPanel(url string) { h.record("fpanel-load " + url) }
 func (h *fakeHost) TellFloatPanel(p PanelPlace) {
+	h.mu.Lock()
+	h.told = p
+	h.mu.Unlock()
 	h.record(fmt.Sprintf("fpanel-tell %q %q %q %vx%v", p.Mode, p.Item, p.Side, p.MaxW, p.MaxH) + filterOf(p.Filter))
 }
+
+// lastTold is what the panel's page was last told.
+func (h *fakeHost) lastTold() PanelPlace {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.told
+}
+
 func (h *fakeHost) ShowFloatPanel(r Rect, mode string) {
 	h.record(fmt.Sprint("fpanel-show ", r, " ", mode))
 }

@@ -792,6 +792,8 @@
 "Filter the queue" = "Filtrar a fila"
 "Decision kinds" = "Tipos de decisão"
 "Pin" = "Fixar"
+"Resize the panel's width" = "Redimensionar a largura do painel"
+"Resize the panel's height" = "Redimensionar a altura do painel"
 "Offline" = "Offline"
 "The daemon is not answering." = "O daemon não está respondendo."
 "Agents" = "Agentes"

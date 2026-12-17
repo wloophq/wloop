@@ -110,7 +110,7 @@ type Config struct {
 	Log        func(format string, args ...any)
 	// After is time.After unless a test supplies its own.
 	After func(time.Duration) <-chan time.Time
-	// Defaults keeps the float's placement across launches; nil keeps it
+	// Defaults keeps what the person set of the float across launches; nil keeps it
 	// for this run only.
 	Defaults            Defaults
 	FloatOverFullScreen bool
@@ -141,6 +141,8 @@ type Controller struct {
 	// filter narrows the queue the float shows; filterSet runs as it changes.
 	filter    FloatFilter
 	filterSet func()
+	// panelSize is the size the person gave the full panel.
+	panelSize PanelSize
 	// tabFrame is where the tab was last put; panel is its panel window.
 	tabFrame Rect
 	panel    floatPanel
@@ -177,6 +179,7 @@ func New(cfg Config) *Controller {
 		if f, ok := LoadFilter(cfg.Defaults); ok {
 			c.filter = f
 		}
+		c.panelSize, _ = LoadPanelSize(cfg.Defaults)
 	}
 	return c
 }
