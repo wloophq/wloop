@@ -413,7 +413,7 @@ func (s *Set) Snapshots() bool {
 // failing is an error. Gen is the sum of the managers' generations, so it moves
 // whenever one does.
 func (s *Set) Read(ctx context.Context, want wsdomain.Part) (*wsdomain.Snapshot, error) {
-	out := &wsdomain.Snapshot{WorkspaceScope: wsdomain.Scope{Complete: true}, TerminalScope: wsdomain.Scope{Complete: true},
+	out := &wsdomain.Snapshot{WorkspaceScope: wsdomain.Scope{Complete: true}, PaneScope: wsdomain.Scope{Complete: true}, TerminalScope: wsdomain.Scope{Complete: true},
 		Scopes: map[string]wsdomain.Scopes{}, ReadAt: map[wsdomain.Part]time.Time{}, Loaded: want}
 	var errs []error
 	for _, m := range s.All() {
@@ -425,7 +425,7 @@ func (s *Set) Read(ctx context.Context, want wsdomain.Part) (*wsdomain.Snapshot,
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.Name(), err))
 			out.Scopes[m.Name()] = wsdomain.Scopes{}
-			out.WorkspaceScope.Complete, out.TerminalScope.Complete = false, false
+			out.WorkspaceScope.Complete, out.PaneScope.Complete, out.TerminalScope.Complete = false, false, false
 			continue
 		}
 		mergeSnapshot(out, m.Name(), snap)
@@ -449,6 +449,9 @@ func mergeSnapshot(out *wsdomain.Snapshot, name string, snap *wsdomain.Snapshot)
 	}
 	for _, p := range snap.Panes {
 		p.Manager = name
+		if p.Process.Handle != "" {
+			p.Process.Manager = name
+		}
 		out.Panes = append(out.Panes, p)
 	}
 	for _, t := range snap.Terminals {
@@ -457,8 +460,11 @@ func mergeSnapshot(out *wsdomain.Snapshot, name string, snap *wsdomain.Snapshot)
 	}
 	out.Scopes[name] = wsdomain.Scopes{Workspaces: snap.WorkspaceScope, Terminals: snap.TerminalScope}
 	out.WorkspaceScope.Complete = out.WorkspaceScope.Complete && snap.WorkspaceScope.Complete
+	out.PaneScope.Complete = out.PaneScope.Complete && snap.PaneScope.Complete
 	out.TerminalScope.Complete = out.TerminalScope.Complete && snap.TerminalScope.Complete
 	out.WorkspaceScope.Hosts = append(out.WorkspaceScope.Hosts, snap.WorkspaceScope.Hosts...)
+	out.PaneScope.Hosts = append(out.PaneScope.Hosts, snap.PaneScope.Hosts...)
+	out.PaneScope.Workspaces = append(out.PaneScope.Workspaces, snap.PaneScope.Workspaces...)
 	out.TerminalScope.Hosts = append(out.TerminalScope.Hosts, snap.TerminalScope.Hosts...)
 	for p, at := range snap.ReadAt {
 		if at.After(out.ReadAt[p]) {

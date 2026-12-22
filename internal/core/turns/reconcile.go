@@ -137,7 +137,7 @@ func (s *Service) fallback(ctx context.Context, w *world, b *turn.Book, t turn.T
 		return record.Record{}, false, nil
 	}
 	sess, ok, err := s.Registry.Session(ctx, t.Session)
-	if err != nil || !ok || sess.WorkspaceID == "" {
+	if err != nil || !ok {
 		return record.Record{}, false, err
 	}
 	term, listed, err := w.terminal(ctx, sess)
@@ -261,12 +261,9 @@ func (w *world) terminal(ctx context.Context, sess turn.Session) (Terminal, bool
 	return terms[i], true, nil
 }
 
-// gone says whether its manager's complete census lists no process for the
-// session; an unreadable or incomplete census counts no process gone.
+// gone says whether a census that covers the session lists no process for it;
+// an unreadable or incomplete census counts no process gone.
 func (w *world) gone(ctx context.Context, sess turn.Session) bool {
-	if sess.WorkspaceID == "" {
-		return false
-	}
 	if w.census == nil {
 		c, err := w.s.Sessions.Census(ctx)
 		switch {
@@ -277,7 +274,7 @@ func (w *world) gone(ctx context.Context, sess turn.Session) bool {
 		}
 		w.census = &c
 	}
-	if !w.census.CompleteOf(sess.Manager) {
+	if !w.census.Covers(sess) {
 		return false
 	}
 	_, listed := w.census.Sessions[sess.ID]

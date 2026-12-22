@@ -44,6 +44,11 @@ type Adapter struct {
 
 	mu     sync.Mutex
 	owners map[string]cardOwner
+
+	runtimeMu sync.Mutex
+	// runtime is the Orca instance the last census read, since when.
+	runtime      string
+	runtimeSince time.Time
 }
 
 type cardOwner struct {
@@ -107,8 +112,12 @@ func (a *Adapter) WatchAgents(ctx context.Context, note func(units []unit.Unit))
 	})
 }
 
+// processParts are the listings the processes come from: the terminals, and the
+// panes for the chats, which run in none.
+const processParts = wsdomain.PartPanes | wsdomain.PartTerminals
+
 func (a *Adapter) Processes(ctx context.Context, workspaceID string) ([]turns.Process, error) {
-	s, err := a.cache.Read(ctx, wsdomain.PartTerminals)
+	s, err := a.cache.Read(ctx, processParts)
 	if err != nil {
 		return nil, err
 	}
@@ -144,19 +153,46 @@ func agentsOf(s *wsdomain.Snapshot) []turns.AgentObservation {
 	var out []turns.AgentObservation
 	for _, p := range s.Panes {
 		if p.Agent() {
-			out = append(out, turns.AgentObservation{WorkspaceID: p.WorkspaceID, Pane: p.Pane, TerminalKey: tabOf(p.Pane), State: p.State, StateSince: p.StateSince, LastMessage: p.LastMessage, UserActive: p.UserActive})
+			out = append(out, turns.AgentObservation{WorkspaceID: p.WorkspaceID, Pane: p.Pane, TerminalKey: keyOf(p), State: p.State, StateSince: p.StateSince, LastMessage: p.LastMessage, UserActive: p.UserActive})
 		}
 	}
 	return out
 }
 
+// chatsSettle is how long after the first census of an Orca instance a chat it
+// does not list may still run: an Orca that just started lists its saved chats
+// as it restores them, with its listings already complete.
+const chatsSettle = 2 * time.Minute
+
+// Census counts a chat the listings leave out as maybe running while the pane
+// listing may leave it out: incomplete, read from an Orca first seen less than
+// chatsSettle ago, or without the chat's workspace, which Orca may hide: only a
+// snapshot that holds every workspace tells a hidden one from a removed one.
 func (a *Adapter) Census(ctx context.Context) (turns.ProcessCensus, error) {
-	s, err := a.cache.Read(ctx, wsdomain.PartTerminals)
+	s, err := a.cache.Read(ctx, processParts)
 	if err != nil {
 		return turns.ProcessCensus{}, err
 	}
+	at := s.ReadAt[wsdomain.PartTerminals]
+	if panes := s.ReadAt[wsdomain.PartPanes]; panes.Before(at) {
+		at = panes
+	}
+	settled := a.settled(s.PaneScope.RuntimeID, at)
 	c := turns.ProcessCensus{Handles: make(map[string]string, len(s.Terminals)), Complete: s.TerminalScope.Complete,
-		RuntimeID: s.TerminalScope.RuntimeID, Epoch: s.TerminalScope.Epoch, At: s.ReadAt[wsdomain.PartTerminals], Orphans: map[string]time.Time{}}
+		RuntimeID: s.TerminalScope.RuntimeID, Epoch: s.TerminalScope.Epoch, At: at, Orphans: map[string]time.Time{}}
+	c.MayRun = func(handle, workspaceID string) bool {
+		if !wsorca.IsChat(handle) {
+			return false
+		}
+		_, listed := s.Workspace(workspaceID)
+		hidden := workspaceID != "" && !slices.Contains(s.PaneScope.Workspaces, workspaceID) && (listed || !s.WorkspaceScope.Complete)
+		return !s.PaneScope.Complete || !settled || hidden
+	}
+	for _, p := range s.Panes {
+		if p.Process.Handle != "" {
+			c.Handles[p.Process.Handle] = p.WorkspaceID
+		}
+	}
 	for _, t := range s.Terminals {
 		c.Handles[t.Handle] = t.WorkspaceID
 		c.Shown = c.Shown || !t.Orphaned
@@ -167,7 +203,27 @@ func (a *Adapter) Census(ctx context.Context) (turns.ProcessCensus, error) {
 	return c, nil
 }
 
-func (a *Adapter) Refresh() { a.cache.Refresh(wsdomain.PartPanes | wsdomain.PartTerminals) }
+// settled says whether the Orca instance runtime was first seen at least
+// chatsSettle before at.
+func (a *Adapter) settled(runtime string, at time.Time) bool {
+	a.runtimeMu.Lock()
+	defer a.runtimeMu.Unlock()
+	if a.runtime != runtime || a.runtimeSince.IsZero() {
+		a.runtime, a.runtimeSince = runtime, at
+	}
+	return at.Sub(a.runtimeSince) >= chatsSettle
+}
+
+func (a *Adapter) Refresh() { a.cache.Refresh(processParts) }
+
+// keyOf matches a pane to its process's key: the key itself for a chat, the
+// tab id that starts the pane key for a terminal.
+func keyOf(p wsdomain.Pane) string {
+	if p.Process.Handle != "" {
+		return p.Process.TabID
+	}
+	return tabOf(p.Pane)
+}
 
 // tabOf is the tab id an Orca pane key "<tab-id>:<leaf-id>" starts with.
 func tabOf(pane string) string {
@@ -184,7 +240,7 @@ func (a *Adapter) Type(ctx context.Context, handle, line string) (bool, error) {
 }
 
 func (a *Adapter) Close(ctx context.Context, handle string) error {
-	defer a.cache.Invalidate(wsdomain.PartPanes | wsdomain.PartTerminals)
+	defer a.cache.Invalidate(processParts)
 	return a.m.CloseTerminal(ctx, handle)
 }
 

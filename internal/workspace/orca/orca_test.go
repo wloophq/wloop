@@ -150,7 +150,7 @@ func TestUnknownOrcaStatePassesThroughVerbatim(t *testing.T) {
 }
 
 func TestLiveAgentSessionPicksTheMostRecent(t *testing.T) {
-	m := canned{"terminal list": `{"ok":true,"result":{"terminals":[
+	m := canned{"worktree ps": noAgents, "terminal list": `{"ok":true,"result":{"terminals":[
 		{"handle":"old","agentIdentity":"claude","connected":true,"writable":true,"lastOutputAt":1},
 		{"handle":"new","agentIdentity":"claude","connected":true,"writable":true,"lastOutputAt":2},
 		{"handle":"gone","agentIdentity":"claude","connected":true,"writable":true,"orphaned":true,"lastOutputAt":3},
@@ -163,7 +163,7 @@ func TestLiveAgentSessionPicksTheMostRecent(t *testing.T) {
 }
 
 func TestLiveAgentSessionMapsTheKindToOrcasIdentity(t *testing.T) {
-	list := canned{"terminal list": `{"ok":true,"result":{"terminals":[
+	list := canned{"worktree ps": noAgents, "terminal list": `{"ok":true,"result":{"terminals":[
 		{"handle":"gem","agentIdentity":"gemini-cli","connected":true,"writable":true,"lastOutputAt":1},
 		{"handle":"cl","agentIdentity":"claude","connected":true,"writable":true,"lastOutputAt":2}
 	]}}`}
@@ -397,8 +397,11 @@ func (r *recorder) Call(ctx context.Context, method string, params any) ([]byte,
 
 const listWT = `rpc terminal.list {"includeVisualLayouts":false,"worktree":"id:r1::/wt/x"}`
 
+const psAll = `rpc worktree.ps {"limit":1000}`
+
 func TestFocusSwitchesToTheLiveAgentTerminal(t *testing.T) {
 	r := &recorder{canned: canned{
+		"worktree ps": noAgents,
 		"terminal list": `{"ok":true,"result":{"terminals":[
 			{"handle":"shell","agentIdentity":"","connected":true,"writable":true,"lastOutputAt":9},
 			{"handle":"agent","agentIdentity":"codex","connected":true,"writable":true,"lastOutputAt":2}
@@ -408,7 +411,7 @@ func TestFocusSwitchesToTheLiveAgentTerminal(t *testing.T) {
 	if err := (&Manager{R: r, RPC: r}).Focus(context.Background(), "r1::/wt/x"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{listWT, "terminal switch --terminal agent --json"}
+	want := []string{listWT, psAll, "terminal switch --terminal agent --json"}
 	if !slices.Equal(r.calls, want) {
 		t.Fatalf("calls = %q", r.calls)
 	}
@@ -416,6 +419,7 @@ func TestFocusSwitchesToTheLiveAgentTerminal(t *testing.T) {
 
 func TestFocusSwitchesToAnyTerminalWithoutAnAgent(t *testing.T) {
 	r := &recorder{canned: canned{
+		"worktree ps": noAgents,
 		"terminal list": `{"ok":true,"result":{"terminals":[
 			{"handle":"gone","agentIdentity":"","connected":false,"writable":true,"lastOutputAt":9},
 			{"handle":"shell","agentIdentity":"","connected":true,"writable":true,"lastOutputAt":2}
@@ -425,7 +429,7 @@ func TestFocusSwitchesToAnyTerminalWithoutAnAgent(t *testing.T) {
 	if err := (&Manager{R: r, RPC: r}).Focus(context.Background(), "r1::/wt/x"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{listWT, "terminal switch --terminal shell --json"}
+	want := []string{listWT, psAll, "terminal switch --terminal shell --json"}
 	if !slices.Equal(r.calls, want) {
 		t.Fatalf("calls = %q", r.calls)
 	}
@@ -433,6 +437,7 @@ func TestFocusSwitchesToAnyTerminalWithoutAnAgent(t *testing.T) {
 
 func TestFocusOpensTheReadmeWithoutATerminal(t *testing.T) {
 	r := &recorder{canned: canned{
+		"worktree ps": noAgents,
 		"terminal list": `{"ok":true,"result":{"terminals":[
 			{"handle":"orphan","agentIdentity":"","connected":true,"writable":true,"orphaned":true,"lastOutputAt":9}
 		]}}`,
@@ -441,7 +446,7 @@ func TestFocusOpensTheReadmeWithoutATerminal(t *testing.T) {
 	if err := (&Manager{R: r, RPC: r}).Focus(context.Background(), "r1::/wt/x"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{listWT, "file open --path README.md --worktree id:r1::/wt/x --focus --json"}
+	want := []string{listWT, psAll, "file open --path README.md --worktree id:r1::/wt/x --focus --json"}
 	if !slices.Equal(r.calls, want) {
 		t.Fatalf("calls = %q", r.calls)
 	}
@@ -449,6 +454,7 @@ func TestFocusOpensTheReadmeWithoutATerminal(t *testing.T) {
 
 func TestFocusFailsWithoutATerminalOrAReadme(t *testing.T) {
 	r := &recorder{canned: canned{
+		"worktree ps":   noAgents,
 		"terminal list": `{"ok":true,"result":{"terminals":[]}}`,
 		"file open":     `{"ok":false,"error":{"code":"runtime_error","message":"ENOENT: no such file or directory, open '/wt/x/README.md'"}}`,
 	}}
@@ -456,7 +462,7 @@ func TestFocusFailsWithoutATerminalOrAReadme(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ENOENT") {
 		t.Fatalf("err = %v", err)
 	}
-	want := []string{listWT, "file open --path README.md --worktree id:r1::/wt/x --focus --json"}
+	want := []string{listWT, psAll, "file open --path README.md --worktree id:r1::/wt/x --focus --json"}
 	if !slices.Equal(r.calls, want) {
 		t.Fatalf("calls = %q", r.calls)
 	}
@@ -464,6 +470,7 @@ func TestFocusFailsWithoutATerminalOrAReadme(t *testing.T) {
 
 func TestFocusKeepsTheFirstErrorWhenTheReadmeExists(t *testing.T) {
 	r := &recorder{canned: canned{
+		"worktree ps":   noAgents,
 		"terminal list": `{"ok":true,"result":{"terminals":[]}}`,
 		"file open":     `{"ok":false,"error":{"code":"selector_not_found","message":"selector_not_found"}}`,
 	}}
@@ -471,7 +478,7 @@ func TestFocusKeepsTheFirstErrorWhenTheReadmeExists(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "README.md") || !strings.Contains(err.Error(), "selector_not_found") {
 		t.Fatalf("err = %v", err)
 	}
-	if len(r.calls) != 2 {
+	if len(r.calls) != 3 {
 		t.Fatalf("calls = %q", r.calls)
 	}
 }
@@ -514,7 +521,7 @@ func TestRemoveFailureCarriesOrcasMessage(t *testing.T) {
 }
 
 func TestTerminalsKeepOnlyLiveOnes(t *testing.T) {
-	m := canned{"terminal list": `{"ok":true,"result":{"terminals":[
+	m := canned{"worktree ps": noAgents, "terminal list": `{"ok":true,"result":{"terminals":[
 		{"handle":"term_1","tabId":"tab-1","title":"` + brand.Command + ` review","agentIdentity":"claude","connected":true,"writable":true,"lastOutputAt":1760745600000},
 		{"handle":"term_2","tabId":"tab-2","title":"zsh","connected":true,"writable":true},
 		{"handle":"gone","tabId":"tab-3","agentIdentity":"claude","connected":true,"writable":true,"orphaned":true,"lastOutputAt":3}

@@ -394,7 +394,7 @@ func TestSessionsFromTheHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _, _ := reg.Session(ctx, "term_1")
-	want := turn.Session{ID: "term_1", Manager: "orca", Handle: "term_1", LastHandle: "term_1", Pane: "tab-1:leaf-1", AgentSession: "s1", WorkspaceID: "ws2", Worktree: "/wt/b", Home: "/h",
+	want := turn.Session{ID: "term_1", Manager: "orca", Handle: "term_1", LastHandle: "term_1", Pane: "tab-9:leaf-9", AgentSession: "s1", WorkspaceID: "ws2", Worktree: "/wt/b", Home: "/h",
 		Managed: true, StartedAt: t0.Add(time.Second), MCPAt: t0}
 	if got != want {
 		t.Fatalf("session %+v\nwant %+v", got, want)

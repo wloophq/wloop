@@ -1,6 +1,7 @@
 package turns
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -301,7 +302,8 @@ type SessionStart struct {
 }
 
 // SessionStarted upserts the session the SessionStart hook reports, filling
-// empty fields and never clearing one.
+// empty fields and never clearing one. The pane follows the process that
+// started last.
 func (s *Service) SessionStarted(ctx context.Context, st SessionStart) error {
 	if st.Session == "" {
 		return errors.New("a session start needs a handle")
@@ -311,11 +313,12 @@ func (s *Service) SessionStarted(ctx context.Context, st SessionStart) error {
 		for _, f := range []struct {
 			dst *string
 			src string
-		}{{&cur.Pane, st.Pane}, {&cur.WorkspaceID, st.WorkspaceID}, {&cur.Worktree, st.Cwd}, {&cur.Home, st.Home}} {
+		}{{&cur.WorkspaceID, st.WorkspaceID}, {&cur.Worktree, st.Cwd}, {&cur.Home, st.Home}} {
 			if *f.dst == "" {
 				*f.dst = f.src
 			}
 		}
+		cur.Pane = cmp.Or(st.Pane, cur.Pane)
 		if st.AgentSession != "" {
 			cur.AgentSession = st.AgentSession
 		}

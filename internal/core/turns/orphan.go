@@ -37,7 +37,7 @@ func (s *Service) ProcessLingers(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	_, listed := c.Sessions[id]
-	return listed || !c.CompleteOf(sess.Manager), nil
+	return listed || !c.Covers(sess), nil
 }
 
 // orphanLingers says whether the last Census listed the dormant session's
@@ -114,7 +114,7 @@ func (s *Service) orphanStill(ctx context.Context, sess turn.Session) (string, e
 	s.mu.Lock()
 	m := s.orphanSeen[sess.ID]
 	s.mu.Unlock()
-	if _, orphan := c.Orphans[sess.ID]; !orphan || !c.CompleteOf(sess.Manager) || c.RuntimeOf(sess.Manager) != m.runtime || c.EpochOf(sess.Manager) != m.epoch {
+	if _, orphan := c.Orphans[sess.ID]; !orphan || !c.Covers(sess) || c.RuntimeOf(sess.Manager) != m.runtime || c.EpochOf(sess.Manager) != m.epoch {
 		return RefusalOrphanMoved, nil
 	}
 	return "", nil

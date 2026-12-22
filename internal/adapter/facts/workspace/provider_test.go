@@ -355,6 +355,17 @@ func TestLastActivityIsTheNewestOfTerminalsPanesAndHead(t *testing.T) {
 	}
 }
 
+func TestLastActivityCountsAnAgentInNoTerminal(t *testing.T) {
+	w := newWorld()
+	w.add(workspace.Workspace{ID: "ws", Path: "/w/ws", Branch: "feat"})
+	w.disk.SetTouched("/w/ws", now.Add(-5*time.Hour))
+	w.snap.Panes = []workspace.Pane{{WorkspaceID: "ws", State: turn.AgentDone, StateSince: now.Add(-2 * time.Hour),
+		Process: workspace.Terminal{Handle: "chat", WorkspaceID: "ws", Usable: true, LastOutput: now.Add(-time.Hour)}}}
+	if got := w.facts(t, "ws")["workspace.last_activity"]; got != now.Add(-time.Hour) {
+		t.Errorf("last_activity = %v", got)
+	}
+}
+
 func TestAnIncompleteSnapshotListsNothing(t *testing.T) {
 	w := newWorld()
 	w.add(workspace.Workspace{ID: "ws", Path: "/w/ws", Branch: "feat"})

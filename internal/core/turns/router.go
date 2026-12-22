@@ -36,6 +36,9 @@ type ProcessCensus struct {
 	Epoch string
 	// Shown says a window of the app showed some listed terminal.
 	Shown bool
+	// MayRun says whether a process of workspaceID the complete census leaves
+	// out may still run; nil when none may.
+	MayRun func(handle, workspaceID string) bool
 }
 
 // ManagerSessions is one workspace manager's processes, addressed by its
@@ -290,7 +293,7 @@ func (r *Router) WaitIdle(ctx context.Context, id string, timeout time.Duration)
 // handle; a manager that cannot be read counts as incomplete, never as
 // listing no session.
 func (r *Router) Census(ctx context.Context) (Census, error) {
-	c := Census{Sessions: map[string]string{}, Complete: true, CompleteFor: map[string]bool{}, RuntimeIDs: map[string]string{}, Processes: map[string]ProcessRef{}, Orphans: map[string]time.Time{}, Epochs: map[string]string{}, ShownFor: map[string]bool{}}
+	c := Census{Sessions: map[string]string{}, Complete: true, CompleteFor: map[string]bool{}, RuntimeIDs: map[string]string{}, Processes: map[string]ProcessRef{}, Orphans: map[string]time.Time{}, Epochs: map[string]string{}, ShownFor: map[string]bool{}, MayRun: map[string]func(handle, workspaceID string) bool{}}
 	var errs []error
 	for _, m := range r.Managers {
 		pc, err := m.Census(ctx)
@@ -303,6 +306,9 @@ func (r *Router) Census(ctx context.Context) (Census, error) {
 		c.RuntimeIDs[m.Name()] = pc.RuntimeID
 		c.Epochs[m.Name()] = pc.Epoch
 		c.ShownFor[m.Name()] = pc.Shown
+		if pc.MayRun != nil {
+			c.MayRun[m.Name()] = pc.MayRun
+		}
 		c.Complete = c.Complete && pc.Complete
 		if pc.At.After(c.At) {
 			c.At = pc.At

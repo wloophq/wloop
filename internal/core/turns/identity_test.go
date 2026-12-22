@@ -250,3 +250,70 @@ func TestBindMergesASessionAHookTookFirst(t *testing.T) {
 		t.Fatalf("the adopted twin stays open: %+v", twin)
 	}
 }
+
+// putEnded stores s as a session whose process, s.Handle, ended.
+func putEnded(t *testing.T, reg *turnstest.Registry, s turn.Session) {
+	t.Helper()
+	reg.Put(s)
+	if err := reg.EndHandle(context.Background(), s.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestACensusReopensOnlyAClosedSessionStartedAgain(t *testing.T) {
+	ctx := context.Background()
+	s, _, reg, sess, _ := newService(t)
+	sc := &scripted{Sessions: sess}
+	s.Sessions = sc
+	closed := t0.Add(-time.Hour)
+	for id, started := range map[string]time.Time{"again": closed.Add(time.Minute), "over": closed.Add(-time.Minute), "orphan": closed.Add(time.Minute)} {
+		putEnded(t, reg, turn.Session{ID: id, Manager: "orca", Handle: id + "-h", WorkspaceID: "w1", StartedAt: started, MCPAt: started, ClosedAt: closed})
+	}
+	sc.complete(t0, "rt", "again", "over", "orphan")
+	sc.reading.Orphans = map[string]time.Time{"orphan": t0}
+	sc.reading.Processes = map[string]turns.ProcessRef{}
+	for _, id := range []string{"again", "over", "orphan"} {
+		sc.reading.Processes[id] = turns.ProcessRef{Manager: "orca", Handle: id + "-h"}
+	}
+	if err := s.Census(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := session(t, reg, "again"); got.State() != turn.SessionActive || got.Handle != "again-h" || !got.Capable() {
+		t.Errorf("the session started again %+v", got)
+	}
+	for _, id := range []string{"over", "orphan"} {
+		if got := session(t, reg, id); !got.ClosedAt.Equal(closed) {
+			t.Errorf("%s was reopened: %+v", id, got)
+		}
+	}
+}
+
+func TestAProcessListedAgainUnderItsHandleKeepsWhatItsHooksTold(t *testing.T) {
+	ctx := context.Background()
+	started := t0.Add(-time.Hour)
+	for _, c := range []struct {
+		name, handle string
+		startedAt    time.Time
+		pane         string
+		capable      bool
+	}{
+		{"the same process", "h1", started, "tab:leaf", true},
+		{"another process", "h2", t0, "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, _, reg, sess, _ := newService(t)
+			sc := &scripted{Sessions: sess}
+			s.Sessions = sc
+			putEnded(t, reg, turn.Session{ID: "z", Manager: "orca", Handle: "h1", Pane: "tab:leaf", WorkspaceID: "w1", StartedAt: started, MCPAt: started, IdleSince: started})
+			sc.complete(t0, "rt", "z")
+			sc.reading.Processes = map[string]turns.ProcessRef{"z": {Manager: "orca", Handle: c.handle}}
+			if err := s.Census(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got := session(t, reg, "z")
+			if got.State() != turn.SessionActive || got.Handle != c.handle || !got.StartedAt.Equal(c.startedAt) || got.Pane != c.pane || got.Capable() != c.capable {
+				t.Fatalf("session %+v", got)
+			}
+		})
+	}
+}

@@ -22,6 +22,15 @@ type Live struct {
 // Sessions port lists as a usable terminal of the workspace, with that terminal's LastOutput
 // for the warm rule.
 func (s *Service) SessionFor(ctx context.Context, u unit.Unit, workspaceID string) (Live, bool, error) {
+	return s.sessionFor(ctx, u, workspaceID, func(turn.Session) bool { return true })
+}
+
+// CapableSessionFor is SessionFor among manager's sessions that loaded the loop's MCP tool.
+func (s *Service) CapableSessionFor(ctx context.Context, u unit.Unit, manager, workspaceID string) (Live, bool, error) {
+	return s.sessionFor(ctx, u, workspaceID, func(ses turn.Session) bool { return ses.Manager == manager && ses.Capable() })
+}
+
+func (s *Service) sessionFor(ctx context.Context, u unit.Unit, workspaceID string, accept func(turn.Session) bool) (Live, bool, error) {
 	if u.IsZero() || workspaceID == "" {
 		return Live{}, false, nil
 	}
@@ -31,7 +40,7 @@ func (s *Service) SessionFor(ctx context.Context, u unit.Unit, workspaceID strin
 	}
 	var mine []turn.Session
 	for _, ses := range all {
-		if ses.Unit == u && ses.WorkspaceID == workspaceID && ses.ClosedAt.IsZero() {
+		if ses.Unit == u && ses.WorkspaceID == workspaceID && ses.ClosedAt.IsZero() && accept(ses) {
 			mine = append(mine, ses)
 		}
 	}

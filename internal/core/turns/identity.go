@@ -1,6 +1,7 @@
 package turns
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -134,11 +135,12 @@ func (s *Service) merge(ctx context.Context, twin, id string) error {
 		for _, f := range []struct {
 			dst *string
 			src string
-		}{{&cur.AgentSession, t.AgentSession}, {&cur.Pane, t.Pane}, {&cur.Home, t.Home}, {&cur.Worktree, t.Worktree}, {&cur.WorkspaceID, t.WorkspaceID}} {
+		}{{&cur.AgentSession, t.AgentSession}, {&cur.Home, t.Home}, {&cur.Worktree, t.Worktree}, {&cur.WorkspaceID, t.WorkspaceID}} {
 			if *f.dst == "" {
 				*f.dst = f.src
 			}
 		}
+		cur.Pane = cmp.Or(t.Pane, cur.Pane)
 		if cur.StartedAt.IsZero() {
 			cur.StartedAt = t.StartedAt
 		}
@@ -234,12 +236,34 @@ func lastActive(ses turn.Session) time.Time {
 
 // Woken records that the manager gave the dormant session id a live process again.
 func (s *Service) Woken(ctx context.Context, id, manager, handle string) error {
-	if err := s.Bind(ctx, id, manager, handle, ""); err != nil {
+	was, _, err := s.Registry.Session(ctx, id)
+	if err != nil {
 		return err
 	}
-	return s.saveSession(ctx, id, func(cur *turn.Session, now time.Time) (string, string) {
-		cur.StartedAt, cur.IdleSince = now, time.Time{}
-		return KindSessionWoken, id + ":" + handle
+	was.ID = id
+	return s.woken(ctx, was, ProcessRef{Manager: manager, Handle: handle}, false)
+}
+
+// relisted records that the census lists a process of sess again. Under the
+// handle sess had last it is the process sess already knows, whose start and
+// MCP server its hooks told.
+func (s *Service) relisted(ctx context.Context, sess turn.Session, p ProcessRef) error {
+	return s.woken(ctx, sess, p, p.Handle == sess.LastHandle)
+}
+
+func (s *Service) woken(ctx context.Context, was turn.Session, p ProcessRef, same bool) error {
+	if err := s.Bind(ctx, was.ID, p.Manager, p.Handle, ""); err != nil {
+		return err
+	}
+	return s.saveSession(ctx, was.ID, func(cur *turn.Session, now time.Time) (string, string) {
+		cur.IdleSince, cur.ClosedAt = time.Time{}, time.Time{}
+		if !same {
+			cur.StartedAt = now
+			if cur.Pane == was.Pane {
+				cur.Pane = ""
+			}
+		}
+		return KindSessionWoken, was.ID + ":" + p.Handle
 	})
 }
 

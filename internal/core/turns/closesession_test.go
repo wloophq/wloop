@@ -3,6 +3,7 @@ package turns_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -124,6 +125,36 @@ func TestThePromptHookTellsTheLoopsLineFromTheUsers(t *testing.T) {
 	evs := kinds(e.reg.Events(), turns.KindSessionPrompted)
 	if len(evs) != 2 || evs[0].Data != "loop" || evs[1].Data != "user" || len(kinds(e.reg.Events(), turns.KindSessionTyped)) != 1 {
 		t.Fatalf("events %+v", e.reg.Events())
+	}
+}
+
+func TestALineQueuedBehindTheUsersPromptIsStillTheLoops(t *testing.T) {
+	ctx := context.Background()
+	e := newCloseEnv(t, cleanupCase{sess: loopSession("term_1")})
+	clk := e.s.Clock.(*clock)
+	if err := e.s.Typed(ctx, "term_1", typedLine); err != nil {
+		t.Fatal(err)
+	}
+	prompted := func(after time.Duration, line string, driven bool) {
+		t.Helper()
+		clk.advance(after)
+		if err := e.s.PromptSubmitted(ctx, "term_1", line); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.s.UserDriven(ctx, "term_1"); err != nil || got != driven {
+			t.Fatalf("after %q: driven %v %v, want %v", line, got, err, driven)
+		}
+	}
+	prompted(time.Minute, "let me check one more thing", true)
+	prompted(time.Minute, typedLine, false)
+	prompted(time.Second, typedLine, false)
+	prompted(time.Minute, typedLine, true)
+	var who []string
+	for _, ev := range kinds(e.reg.Events(), turns.KindSessionPrompted) {
+		who = append(who, ev.Data)
+	}
+	if want := []string{"user", "loop", "loop", "user"}; !slices.Equal(who, want) {
+		t.Fatalf("prompts by %v, want %v", who, want)
 	}
 }
 

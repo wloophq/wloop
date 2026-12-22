@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"slices"
 	"time"
 
 	"github.com/wloophq/wloop/internal/domain/turn"
@@ -30,6 +31,9 @@ type Scope struct {
 	// windows restart and reattach their processes while RuntimeID stays; ""
 	// when unknown or the graph is not ready.
 	Epoch string
+	// Workspaces are the ids a listing of panes looked into: an agent of any
+	// other workspace is not listed.
+	Workspaces []string
 }
 
 // Pane is one agent the manager sees in a workspace. A Pane with no State is no agent: it
@@ -37,7 +41,7 @@ type Scope struct {
 type Pane struct {
 	Manager     string
 	WorkspaceID string
-	// Pane is "<tab-id>:<leaf-id>" for Orca; opaque to readers.
+	// Pane is "<tab-id>:<leaf-id>" for a terminal of Orca; opaque to readers.
 	Pane  string
 	State turn.AgentState
 	// StateSince is when the agent entered State; a repaint does not move it.
@@ -45,12 +49,16 @@ type Pane struct {
 	LastMessage string
 	// UserActive means the workspace is the one open in the app.
 	UserActive bool
+	// Process is the agent's process when it runs in no terminal, which the
+	// terminal listing then leaves out; zero for an agent in a terminal.
+	Process Terminal
 }
 
 // Agent reports whether p is an agent rather than the open-workspace mark.
 func (p Pane) Agent() bool { return p.State != turn.AgentState{} }
 
-// Terminal is a terminal the manager lists, usable or not.
+// Terminal is a process the manager lists, usable or not: a terminal, or an
+// agent the app runs in none.
 type Terminal struct {
 	Manager                                  string
 	Handle, WorkspaceID, TabID, Title, Agent string
@@ -64,14 +72,15 @@ type Terminal struct {
 // Snapshot is one generation of the manager's listings. Readers never modify its slices.
 type Snapshot struct {
 	// Gen increases by one each time a reloaded part's projection differs from the one it
-	// replaces. Projections: Repos and Workspaces all fields, Panes without LastMessage,
-	// Terminals without LastOutput.
+	// replaces. Projections: Repos and Workspaces all fields, Panes without LastMessage
+	// and their process's LastOutput, Terminals without LastOutput.
 	Gen            uint64
 	Repos          []Repo
 	Workspaces     []Workspace
 	Panes          []Pane
 	Terminals      []Terminal
 	WorkspaceScope Scope
+	PaneScope      Scope
 	TerminalScope  Scope
 	// Scopes are each manager's own scopes in a snapshot merged from several;
 	// nil in one manager's snapshot.
@@ -134,10 +143,22 @@ func ActivityOf(panes []Pane) map[string]Activity {
 	return out
 }
 
-// TerminalsOf is the workspace's usable terminals, in listing order.
+// Processes is the listed terminals and the processes of the agents in none;
+// it takes PartPanes and PartTerminals.
+func (s *Snapshot) Processes() []Terminal {
+	out := slices.Clone(s.Terminals)
+	for _, p := range s.Panes {
+		if p.Process.Handle != "" {
+			out = append(out, p.Process)
+		}
+	}
+	return out
+}
+
+// TerminalsOf is the workspace's usable processes, in listing order.
 func (s *Snapshot) TerminalsOf(workspaceID string) []Terminal {
 	var out []Terminal
-	for _, t := range s.Terminals {
+	for _, t := range s.Processes() {
 		if t.WorkspaceID == workspaceID && t.Usable {
 			out = append(out, t)
 		}
@@ -146,7 +167,7 @@ func (s *Snapshot) TerminalsOf(workspaceID string) []Terminal {
 }
 
 func (s *Snapshot) Terminal(handle string) (Terminal, bool) {
-	for _, t := range s.Terminals {
+	for _, t := range s.Processes() {
 		if t.Handle == handle {
 			return t, true
 		}

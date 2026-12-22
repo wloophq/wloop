@@ -41,8 +41,8 @@ func (s *Service) DormantRefusal(ctx context.Context, id string) (string, error)
 // longer lists it, or lists it orphaned, no window of the app showing it,
 // where DormantRefusal allows. The session stays open, and its manager can
 // wake it: a census that lists its process in a window again does. It
-// refuses a session the manager still lists otherwise, one with no workspace,
-// and a manager that cannot list completely. It ends no process.
+// refuses a session the manager still lists otherwise, and one whose process
+// the manager's list may leave out. It ends no process.
 func (s *Service) MarkDormant(ctx context.Context, id string) error {
 	sess, ok, err := s.Registry.Session(ctx, id)
 	if err != nil {
@@ -54,15 +54,12 @@ func (s *Service) MarkDormant(ctx context.Context, id string) error {
 	if sess.State() != turn.SessionActive {
 		return nil
 	}
-	if sess.WorkspaceID == "" {
-		return Refusal{Reason: "no workspace for " + id}
-	}
 	s.refresh()
 	census, err := s.Sessions.Census(ctx)
 	if err != nil {
 		return err
 	}
-	if !census.CompleteOf(sess.Manager) {
+	if !census.Covers(sess) {
 		return Refusal{Reason: "its manager's process list is incomplete"}
 	}
 	if _, listed := census.Sessions[id]; listed {
@@ -329,7 +326,7 @@ func windowOf(sess turn.Session, agent AgentObservation, startedAt time.Time) pr
 		w.since = agent.StateSince
 	}
 	if sess.Managed {
-		w.since, w.typed = sess.TypedAt, "you typed in it after "+brand.Name+"'s last turn"
+		w.since, w.typed = sess.LoopLineAt(), "you typed in it after "+brand.Name+"'s last turn"
 		if startedAt.After(w.since) {
 			w.since = startedAt
 		}

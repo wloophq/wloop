@@ -139,7 +139,8 @@ CREATE TABLE sessions (
   idle_since TEXT NOT NULL DEFAULT '', closed_at TEXT NOT NULL DEFAULT '',
   typed_at TEXT NOT NULL DEFAULT '', typed_line TEXT NOT NULL DEFAULT '',
   user_prompt_at TEXT NOT NULL DEFAULT '', prompt_seen_at TEXT NOT NULL DEFAULT '',
-  provider TEXT NOT NULL DEFAULT '', unit_key TEXT NOT NULL DEFAULT ''
+  provider TEXT NOT NULL DEFAULT '', unit_key TEXT NOT NULL DEFAULT '',
+  typed_taken_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE session_handles (

@@ -57,21 +57,36 @@ func (m *Manager) listed(ctx context.Context) ([]entry, error) {
 	}), nil
 }
 
-func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, error) {
+func (m *Manager) Panes(ctx context.Context) ([]wsdomain.Pane, wsdomain.Scope, error) {
 	es, err := m.listed(ctx)
 	if err != nil {
-		return nil, err
+		return nil, wsdomain.Scope{}, err
+	}
+	scope, err := m.scope(ctx)
+	if err != nil {
+		return nil, wsdomain.Scope{}, err
 	}
 	out := make([]wsdomain.Pane, 0, len(es))
 	for _, e := range es {
 		out = append(out, wsdomain.Pane{WorkspaceID: filepath.Clean(e.Cwd), Pane: e.HostSessionID,
 			State: agentState(e.Status), StateSince: e.statusSince()})
 	}
-	return out, nil
+	return out, scope, nil
+}
+
+// scope is the coverage of the sessions Desktop lists: complete only while the app runs.
+func (m *Manager) scope(ctx context.Context) (wsdomain.Scope, error) {
+	scope := wsdomain.Scope{Hosts: []string{wsdomain.LocalHost}}
+	if id, err := m.runtime(ctx); err == nil {
+		scope.Complete, scope.RuntimeID = true, id
+	} else if ctx.Err() != nil {
+		return wsdomain.Scope{}, ctx.Err()
+	}
+	return scope, nil
 }
 
 func (m *Manager) AgentActivity(ctx context.Context) (map[string]wsdomain.Activity, error) {
-	panes, err := m.Panes(ctx)
+	panes, _, err := m.Panes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -85,11 +100,9 @@ func (m *Manager) AllTerminals(ctx context.Context) ([]wsdomain.Terminal, wsdoma
 	if err != nil {
 		return nil, wsdomain.Scope{}, err
 	}
-	scope := wsdomain.Scope{Hosts: []string{wsdomain.LocalHost}}
-	if id, err := m.runtime(ctx); err == nil {
-		scope.Complete, scope.RuntimeID = true, id
-	} else if ctx.Err() != nil {
-		return nil, wsdomain.Scope{}, ctx.Err()
+	scope, err := m.scope(ctx)
+	if err != nil {
+		return nil, wsdomain.Scope{}, err
 	}
 	out := make([]wsdomain.Terminal, 0, len(es))
 	for _, e := range es {
@@ -192,7 +205,7 @@ func (m *Manager) mint(ctx context.Context, dir, uuid, from, model, name string)
 // the mint a child of it, or run it in another home than Desktop's.
 var mintVars = []string{"CLAUDE_CONFIG_DIR", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
 	"CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_ENTRYPOINT", HandleVar,
-	"ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY", "ORCA_WORKTREE_ID"}
+	"ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_AGENT_SESSION_ID"}
 
 func mintEnv(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {

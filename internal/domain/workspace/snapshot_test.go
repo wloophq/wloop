@@ -43,6 +43,28 @@ func TestSnapshotLookups(t *testing.T) {
 	}
 }
 
+func TestSnapshotListsTheProcessesOfPanesWithTheTerminals(t *testing.T) {
+	s := &Snapshot{
+		Panes: []Pane{
+			{WorkspaceID: "a", Pane: "t:1", State: turn.AgentDone},
+			{WorkspaceID: "a", Pane: "chat", State: turn.AgentDone, Process: Terminal{Handle: "chat", WorkspaceID: "a", Usable: true}},
+		},
+		Terminals: []Terminal{{Handle: "h1", WorkspaceID: "a", Usable: true}, {Handle: "h2", WorkspaceID: "b"}},
+	}
+	if got := s.Processes(); len(got) != 3 || got[0].Handle != "h1" || got[1].Handle != "h2" || got[2].Handle != "chat" {
+		t.Errorf("Processes() = %+v", got)
+	}
+	if len(s.Terminals) != 2 {
+		t.Errorf("Processes changed the terminals: %+v", s.Terminals)
+	}
+	if got := s.TerminalsOf("a"); len(got) != 2 || got[0].Handle != "h1" || got[1].Handle != "chat" {
+		t.Errorf("TerminalsOf(a) = %+v", got)
+	}
+	if term, ok := s.Terminal("chat"); !ok || !term.Usable {
+		t.Errorf("Terminal(chat) = %+v, %v", term, ok)
+	}
+}
+
 func TestDomainWorkspaceImportsNoAdapter(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {

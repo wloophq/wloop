@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -136,15 +137,26 @@ func (c *Cache) Read(ctx context.Context, want wsdomain.Part) (*wsdomain.Snapsho
 	}
 }
 
-// partialAcrossRuntimes is s with both scopes incomplete when they name two runtimes.
+// partialAcrossRuntimes is s with its scopes incomplete when they name two runtimes.
 func partialAcrossRuntimes(s *wsdomain.Snapshot) *wsdomain.Snapshot {
-	a, b := s.WorkspaceScope.RuntimeID, s.TerminalScope.RuntimeID
-	if a == "" || b == "" || a == b {
+	if !twoRuntimes(s.WorkspaceScope, s.PaneScope, s.TerminalScope) {
 		return s
 	}
 	cp := *s
-	cp.WorkspaceScope.Complete, cp.TerminalScope.Complete = false, false
+	cp.WorkspaceScope.Complete, cp.PaneScope.Complete, cp.TerminalScope.Complete = false, false, false
 	return &cp
+}
+
+// twoRuntimes reports whether the scopes that name a runtime name more than one.
+func twoRuntimes(scopes ...wsdomain.Scope) bool {
+	var id string
+	for _, s := range scopes {
+		if s.RuntimeID != "" && id != "" && s.RuntimeID != id {
+			return true
+		}
+		id = cmp.Or(s.RuntimeID, id)
+	}
+	return false
 }
 
 // fresh reports whether p's data serves a read: loaded, not invalidated since its load
@@ -179,6 +191,7 @@ type result struct {
 	panes      []wsdomain.Pane
 	terminals  []wsdomain.Terminal
 	wsScope    wsdomain.Scope
+	paneScope  wsdomain.Scope
 	termScope  wsdomain.Scope
 	ok         wsdomain.Part
 }
@@ -233,7 +246,7 @@ func (c *Cache) fetch(ctx context.Context, need wsdomain.Part) (result, error) {
 		return err
 	})
 	do(wsdomain.PartPanes, func() (err error) {
-		r.panes, err = c.src.Panes(ctx)
+		r.panes, r.paneScope, err = c.src.Panes(ctx)
 		return err
 	})
 	do(wsdomain.PartTerminals, func() (err error) {
@@ -272,7 +285,7 @@ func (c *Cache) commit(l *load, r result, startedAt time.Time) (next *wsdomain.S
 	if r.ok&wsdomain.PartPanes != 0 {
 		moved = append(moved, movedIDs(prev.Panes, r.panes,
 			func(p wsdomain.Pane) string { return p.WorkspaceID }, samePane)...)
-		next.Panes = r.panes
+		next.Panes, next.PaneScope = r.panes, r.paneScope
 	}
 	if r.ok&wsdomain.PartTerminals != 0 {
 		moved = append(moved, movedIDs(prev.Terminals, r.terminals,
@@ -293,7 +306,7 @@ func (c *Cache) commit(l *load, r result, startedAt time.Time) (next *wsdomain.S
 	var split bool
 	restarted, split = c.noteRuntime(r)
 	if split {
-		next.WorkspaceScope.Complete, next.TerminalScope.Complete = false, false
+		next.WorkspaceScope.Complete, next.PaneScope.Complete, next.TerminalScope.Complete = false, false, false
 	}
 	if changed {
 		next.Gen++
@@ -306,17 +319,20 @@ func (c *Cache) commit(l *load, r result, startedAt time.Time) (next *wsdomain.S
 // is another instance than the one before, so no snapshot mixes two runtimes. It reports
 // whether it invalidated, and split when one load's listings named two runtimes.
 func (c *Cache) noteRuntime(r result) (restarted, split bool) {
+	var read []wsdomain.Scope
 	var ids []string
-	if r.ok&wsdomain.PartWorkspaces != 0 && r.wsScope.RuntimeID != "" {
-		ids = append(ids, r.wsScope.RuntimeID)
-	}
-	if r.ok&wsdomain.PartTerminals != 0 && r.termScope.RuntimeID != "" {
-		ids = append(ids, r.termScope.RuntimeID)
+	for _, l := range []struct {
+		part  wsdomain.Part
+		scope wsdomain.Scope
+	}{{wsdomain.PartWorkspaces, r.wsScope}, {wsdomain.PartPanes, r.paneScope}, {wsdomain.PartTerminals, r.termScope}} {
+		if r.ok&l.part != 0 && l.scope.RuntimeID != "" {
+			read, ids = append(read, l.scope), append(ids, l.scope.RuntimeID)
+		}
 	}
 	if len(ids) == 0 {
 		return false, false
 	}
-	split = len(ids) == 2 && ids[0] != ids[1]
+	split = twoRuntimes(read...)
 	restarted = c.runtime != "" && slices.ContainsFunc(ids, func(id string) bool { return id != c.runtime })
 	c.runtime = ids[len(ids)-1]
 	if !split && !restarted {
@@ -358,7 +374,7 @@ func movedIDs[T any](old, cur []T, key func(T) string, same func(a, b T) bool) [
 
 func samePane(a, b wsdomain.Pane) bool {
 	return a.WorkspaceID == b.WorkspaceID && a.Pane == b.Pane && a.State == b.State &&
-		a.StateSince.Equal(b.StateSince) && a.UserActive == b.UserActive
+		a.StateSince.Equal(b.StateSince) && a.UserActive == b.UserActive && sameTerminal(a.Process, b.Process)
 }
 
 func sameTerminal(a, b wsdomain.Terminal) bool {

@@ -89,7 +89,7 @@ It trusts the main repository root, which covers every worktree of it; `--exact`
 
 ## A turn ended without a record
 
-The card shows `needs-me` with `stopped: ...`. Common causes: the session ran outside the enabled workspace managers (a record needs the process handle that `ORCA_TERMINAL_HANDLE` carries in an Orca terminal, or `CLAUDE_CODE_HOST_SESSION_ID` in a Claude Desktop session), the home lacks the MCP registration, its `headersHelper` or the `X-Loop-Key` header (`{{command}} install` fixes it; `{{command}} doctor` names which), or the daemon was down when the agent recorded. Continue sends a resume turn.
+The card shows `needs-me` with `stopped: ...`. Common causes: the session ran outside the enabled workspace managers (a record needs the process handle that `ORCA_TERMINAL_HANDLE` carries in an Orca terminal, `ORCA_AGENT_SESSION_ID` in an Orca chat, or `CLAUDE_CODE_HOST_SESSION_ID` in a Claude Desktop session), the home lacks the MCP registration, its `headersHelper` or the `X-Loop-Key` header (`{{command}} install` fixes it; `{{command}} doctor` names which), or the daemon was down when the agent recorded. Continue sends a resume turn.
 
 To prove a home end to end:
 
