@@ -22,6 +22,9 @@ type stream struct {
 	metrics *Metrics
 	log     func(format string, args ...any)
 	deliver func(ctx context.Context, d dslack.Delta)
+	viewer  func() string
+	// member takes the viewer's own joining (true) or leaving of a conversation.
+	member func(ctx context.Context, conversation string, in bool)
 
 	parseErrors atomic.Int64
 
@@ -43,6 +46,10 @@ func (s *stream) handle(ctx context.Context, env socket.Envelope) {
 	}
 	if ok {
 		s.deliver(ctx, d)
+		return
+	}
+	if conv, in, ok := dslack.MembershipFromEvent(env.Payload, s.viewer()); ok {
+		s.member(ctx, conv, in)
 	}
 }
 

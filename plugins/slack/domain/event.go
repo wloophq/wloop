@@ -80,3 +80,24 @@ func FromEvent(team string, payload json.RawMessage, via Via, at time.Time) (Del
 	d.TS, d.ThreadTS, d.Message = m.TS, m.ThreadTS, &m
 	return d, true, nil
 }
+
+// MembershipFromEvent reads the message Slack posts when user joins or leaves a conversation; ok is false for any other event.
+func MembershipFromEvent(payload json.RawMessage, user string) (conversation string, member, ok bool) {
+	var p struct {
+		Event wireEvent `json:"event"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return "", false, false
+	}
+	ev := p.Event
+	if ev.Type != "message" || ev.Channel == "" || user == "" || ev.User != user {
+		return "", false, false
+	}
+	switch ev.Subtype {
+	case "channel_join", "group_join":
+		return ev.Channel, true, true
+	case "channel_leave", "group_leave":
+		return ev.Channel, false, true
+	}
+	return "", false, false
+}

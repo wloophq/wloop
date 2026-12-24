@@ -738,6 +738,15 @@ func (s *SlackStore) PutConversations(ctx context.Context, cs []ConversationRow)
 	return err
 }
 
+// SetMember stores whether the viewer is in conversation id; one the store does not hold stays unknown.
+func (s *SlackStore) SetMember(ctx context.Context, id string, member bool, at time.Time) error {
+	_, err := s.db.Write(ctx, func(tx *Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE slack_conversations SET is_member = ?, updated_at = ? WHERE id = ?`, boolInt(member), slackTime(at), id)
+		return err
+	})
+	return err
+}
+
 func putConversations(ctx context.Context, tx *Tx, cs []ConversationRow, now time.Time) error {
 	for _, c := range cs {
 		at := c.UpdatedAt
