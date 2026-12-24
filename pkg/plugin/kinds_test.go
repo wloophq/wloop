@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	goplugin "github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
@@ -21,6 +22,7 @@ type note struct {
 
 type recordingKind struct {
 	reason string
+	since  time.Time
 	mu     sync.Mutex
 	starts []plugin.StartRequest
 	notes  []note
@@ -28,7 +30,7 @@ type recordingKind struct {
 }
 
 func (k *recordingKind) Health(context.Context) (plugin.Health, error) {
-	return plugin.Health{Status: plugin.StatusLoading, Reason: k.reason}, nil
+	return plugin.Health{Status: plugin.StatusLoading, Reason: k.reason, FailingSince: k.since}, nil
 }
 
 func (k *recordingKind) Start(_ context.Context, req plugin.StartRequest) error {
@@ -67,7 +69,8 @@ func (k *recordingKind) record() record {
 func (*recordingKind) Register(*grpc.Server, *goplugin.GRPCBroker) error { return nil }
 
 func TestAPluginServesSeveralKinds(t *testing.T) {
-	alpha, beta := &recordingKind{reason: "importing alpha"}, &recordingKind{reason: "importing beta"}
+	failing := time.Date(2026, 3, 2, 9, 30, 0, 0, time.UTC)
+	alpha, beta := &recordingKind{reason: "importing alpha", since: failing}, &recordingKind{reason: "importing beta"}
 	l := plugintest.NewLauncher(t)
 	l.Add("acme", map[plugin.Kind]plugin.Impl{"alpha": alpha, "beta": beta})
 	p, err := l.Launch(t.Context(), plugin.Spec{ID: "acme", Kinds: []plugin.Kind{"alpha", "beta"}})
@@ -86,9 +89,12 @@ func TestAPluginServesSeveralKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for c, want := range map[*plugin.Client]string{a: "importing alpha", b: "importing beta"} {
+	for c, want := range map[*plugin.Client]plugin.Health{
+		a: {Status: plugin.StatusLoading, Reason: "importing alpha", FailingSince: failing},
+		b: {Status: plugin.StatusLoading, Reason: "importing beta"},
+	} {
 		h, err := c.Health(ctx)
-		if err != nil || h != (plugin.Health{Status: plugin.StatusLoading, Reason: want}) {
+		if err != nil || h != want {
 			t.Errorf("%s Health = %+v, %v", c.Kind(), h, err)
 		}
 	}

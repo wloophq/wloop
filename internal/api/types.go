@@ -443,7 +443,13 @@ type PluginHealth struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
+	// FailingSince is since when the plugin fails to finish its report of
+	// its units, whose last error Reason names.
+	FailingSince time.Time `json:"failing_since,omitzero"`
 }
+
+// PluginReportFailing says a plugin cannot finish its report, a client string.
+const PluginReportFailing = "cannot finish its report since {since}: {reason}"
 
 // StoreStatus is the store as the daemon found it. A daemon whose store is
 // not open answers only its health, with State saying why and Fix the

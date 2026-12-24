@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,7 +34,7 @@ func ServeHost(c *plugin.Client, h Host) (*HostServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	hs := &HostServer{id: id, srv: grpc.NewServer(grpc.WaitForHandlers(true))}
+	hs := &HostServer{id: id, srv: grpc.NewServer(grpc.WaitForHandlers(true), grpc.MaxRecvMsgSize(maxRequest))}
 	pb.RegisterHostServiceServer(hs.srv, &hostServer{h: h})
 	hs.wg.Go(func() { _ = hs.srv.Serve(l) })
 	return hs, nil
@@ -265,10 +266,18 @@ func viaHost[Resp any](h *hostClient, f func(pb.HostServiceClient) (Resp, error)
 }
 
 func (h *hostClient) Report(ctx context.Context, snapshots []Snapshot) error {
-	_, err := viaHost(h, func(c pb.HostServiceClient) (*pb.ReportResponse, error) {
-		return c.Report(ctx, &pb.ReportRequest{Snapshots: mapSlice(snapshots, snapshotPB)})
-	})
-	return err
+	batches, err := reportBatches(snapshots)
+	errs := []error{err}
+	for _, batch := range batches {
+		_, err := viaHost(h, func(c pb.HostServiceClient) (*pb.ReportResponse, error) {
+			return c.Report(ctx, &pb.ReportRequest{Snapshots: batch})
+		})
+		errs = append(errs, err)
+		if errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrUnsupported) {
+			break
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (h *hostClient) Changed(ctx context.Context, units []plugin.Unit, topics []plugin.Topic) error {

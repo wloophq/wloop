@@ -154,8 +154,16 @@ func (s *Plugin) Health(ctx context.Context) (sdk.Health, error) {
 	if err != nil {
 		return sdk.Health{Status: sdk.StatusLoading, Reason: "starting"}, nil
 	}
+	failing, since := p.reports.failures.Last()
+	reporting := "reporting the Slack units"
+	if !since.IsZero() {
+		reporting += ": " + failing
+	}
 	if !p.reports.loaded() {
-		return sdk.Health{Status: sdk.StatusLoading, Reason: "reporting the Slack units"}, nil
+		return sdk.Health{Status: sdk.StatusLoading, Reason: reporting, FailingSince: since}, nil
+	}
+	if !since.IsZero() {
+		return sdk.Health{Status: sdk.StatusDegraded, Reason: reporting, FailingSince: since}, nil
 	}
 	h, err := p.health(ctx)
 	if err != nil {

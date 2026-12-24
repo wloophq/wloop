@@ -38,6 +38,10 @@ type Jobs interface {
 // snapshot; Changed tells the host that units changed in ways a snapshot
 // does not carry, for its change log.
 type Reporter interface {
+	// Report takes any number of snapshots: the plugin's side sends them in as
+	// many calls as their size needs, in order. One that is refused, or too
+	// large for a call of its own, is named in the error and the others land;
+	// on any error, which of them landed is unknown.
 	Report(ctx context.Context, snapshots []Snapshot) error
 	Changed(ctx context.Context, units []plugin.Unit, topics []plugin.Topic) error
 }

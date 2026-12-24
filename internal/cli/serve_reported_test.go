@@ -44,9 +44,12 @@ func (s *reportingStub) heard() []plugin.Topic {
 	return slices.Clone(s.topics)
 }
 
+// failingSince is since when a reportingStub not reported yet fails its report.
+var failingSince = time.Date(2026, 3, 2, 9, 30, 0, 0, time.UTC)
+
 func (s *reportingStub) Health(context.Context) (plugin.Health, error) {
 	if !s.reported.Load() {
-		return plugin.Health{Status: plugin.StatusLoading, Reason: "reading the threads"}, nil
+		return plugin.Health{Status: plugin.StatusLoading, Reason: "reading the threads", FailingSince: failingSince}, nil
 	}
 	return plugin.Health{Status: plugin.StatusServing}, nil
 }
@@ -78,7 +81,9 @@ func TestServeShowsAPluginsReportsAndNotifiesIt(t *testing.T) {
 			t.Error("serve did not stop")
 		}
 	}()
-	waitHealth(t, te.Env, "the daemon up", func(api.Health) bool { return true })
+	waitHealth(t, te.Env, "the plugin failing its report", func(h api.Health) bool {
+		return slices.ContainsFunc(h.Plugins, func(p api.PluginHealth) bool { return p.ID == "acme" && p.FailingSince.Equal(failingSince) })
+	})
 	c := client.New(te.Socket)
 	page := func() api.RowsPage {
 		p, err := c.RowsSince(ctx, api.Since{})

@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package wloop.plugin.v1;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/wloophq/wloop/pkg/plugin/pb";
 
 // PluginService is the lifecycle every kind a plugin binary serves answers.
@@ -43,6 +45,9 @@ message HealthResponse {
   Status status = 1;
   // reason says why a kind is loading or degraded; empty while serving.
   string reason = 2;
+  // failing_since is since when the kind fails to finish its report of its
+  // units, whose last error reason names; unset while its reports land.
+  google.protobuf.Timestamp failing_since = 3;
 }
 
 message StartRequest {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	goplugin "github.com/hashicorp/go-plugin"
 
@@ -139,5 +140,25 @@ func TestDoctorReportsAPluginWithTheWrongProtocol(t *testing.T) {
 	manifests := checkOf(t, checks, "plugin manifests")
 	if manifests.mark != markMissing || !strings.Contains(manifests.info, fmt.Sprintf("protocol %d is not one this host speaks", plugin.Protocol+1)) {
 		t.Errorf("a manifest declaring another protocol: %+v", manifests)
+	}
+}
+
+func TestDoctorFlagsAPluginThatCannotFinishItsReport(t *testing.T) {
+	t.Setenv(pluginChildEnv, fmt.Sprint(plugin.Protocol))
+	te, user, _ := pluginsDoctor(t)
+	since := time.Date(2026, 3, 2, 9, 30, 0, 0, time.Local)
+	var health api.Health
+	te.cfg.Plugins.Other = map[string]config.Plugin{}
+	for id, status := range map[string]string{"acme": "loading", "delta": "degraded"} {
+		placePlugin(t, user, id, 1)
+		te.cfg.Plugins.Other[id] = config.Plugin{Trust: host.TrustPath}
+		health.Plugins = append(health.Plugins, api.PluginHealth{ID: id, Status: status, Reason: "message too large\nunit refused", FailingSince: since})
+	}
+	checks := te.pluginChecks(t.Context(), te.cfg, &health)
+	for _, id := range []string{"acme", "delta"} {
+		got := checkOf(t, checks, "plugin "+id)
+		if got.mark != markMissing || !strings.HasSuffix(got.info, "cannot finish its report since 2026-03-02 09:30: message too large; unit refused") || got.fix == "" {
+			t.Errorf("%s: %+v", id, got)
+		}
 	}
 }

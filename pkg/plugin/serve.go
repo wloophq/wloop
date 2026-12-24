@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/wloophq/wloop/pkg/plugin/pb"
 )
@@ -131,7 +132,11 @@ func (s *lifecycleServer) Health(ctx context.Context, req *pb.HealthRequest) (*p
 	if err != nil {
 		return nil, toStatus(err)
 	}
-	return &pb.HealthResponse{Status: pb.Status(h.Status), Reason: h.Reason}, nil
+	r := &pb.HealthResponse{Status: pb.Status(h.Status), Reason: h.Reason}
+	if !h.FailingSince.IsZero() {
+		r.FailingSince = timestamppb.New(h.FailingSince)
+	}
+	return r, nil
 }
 
 func (s *lifecycleServer) Start(ctx context.Context, req *pb.StartRequest) (*pb.StartResponse, error) {

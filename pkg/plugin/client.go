@@ -149,7 +149,11 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	if err != nil {
 		return Health{}, err
 	}
-	return Health{Status: Status(r.GetStatus()), Reason: r.GetReason()}, nil
+	h := Health{Status: Status(r.GetStatus()), Reason: r.GetReason()}
+	if t := r.GetFailingSince(); t != nil {
+		h.FailingSince = t.AsTime()
+	}
+	return h, nil
 }
 
 func (c *Client) Start(ctx context.Context, req StartRequest) error {

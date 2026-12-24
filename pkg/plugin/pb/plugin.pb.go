@@ -9,6 +9,7 @@ package pb
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -176,7 +177,10 @@ type HealthResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=wloop.plugin.v1.Status" json:"status,omitempty"`
 	// reason says why a kind is loading or degraded; empty while serving.
-	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// failing_since is since when the kind fails to finish its report of its
+	// units, whose last error reason names; unset while its reports land.
+	FailingSince  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=failing_since,json=failingSince,proto3" json:"failing_since,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -223,6 +227,13 @@ func (x *HealthResponse) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *HealthResponse) GetFailingSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FailingSince
+	}
+	return nil
 }
 
 type StartRequest struct {
@@ -516,15 +527,16 @@ var File_wloop_plugin_v1_plugin_proto protoreflect.FileDescriptor
 
 const file_wloop_plugin_v1_plugin_proto_rawDesc = "" +
 	"\n" +
-	"\x1cwloop/plugin/v1/plugin.proto\x12\x0fwloop.plugin.v1\"4\n" +
+	"\x1cwloop/plugin/v1/plugin.proto\x12\x0fwloop.plugin.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"4\n" +
 	"\x04Unit\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\"#\n" +
 	"\rHealthRequest\x12\x12\n" +
-	"\x04kind\x18\x01 \x01(\tR\x04kind\"Y\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\"\x9a\x01\n" +
 	"\x0eHealthResponse\x12/\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x17.wloop.plugin.v1.StatusR\x06status\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x85\x01\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12?\n" +
+	"\rfailing_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\ffailingSince\"\x85\x01\n" +
 	"\fStartRequest\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
 	"\tstate_dir\x18\x02 \x01(\tR\bstateDir\x12\x1f\n" +
@@ -566,33 +578,35 @@ func file_wloop_plugin_v1_plugin_proto_rawDescGZIP() []byte {
 var file_wloop_plugin_v1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_wloop_plugin_v1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_wloop_plugin_v1_plugin_proto_goTypes = []any{
-	(Status)(0),            // 0: wloop.plugin.v1.Status
-	(*Unit)(nil),           // 1: wloop.plugin.v1.Unit
-	(*HealthRequest)(nil),  // 2: wloop.plugin.v1.HealthRequest
-	(*HealthResponse)(nil), // 3: wloop.plugin.v1.HealthResponse
-	(*StartRequest)(nil),   // 4: wloop.plugin.v1.StartRequest
-	(*StartResponse)(nil),  // 5: wloop.plugin.v1.StartResponse
-	(*StopRequest)(nil),    // 6: wloop.plugin.v1.StopRequest
-	(*StopResponse)(nil),   // 7: wloop.plugin.v1.StopResponse
-	(*NotifyRequest)(nil),  // 8: wloop.plugin.v1.NotifyRequest
-	(*NotifyResponse)(nil), // 9: wloop.plugin.v1.NotifyResponse
+	(Status)(0),                   // 0: wloop.plugin.v1.Status
+	(*Unit)(nil),                  // 1: wloop.plugin.v1.Unit
+	(*HealthRequest)(nil),         // 2: wloop.plugin.v1.HealthRequest
+	(*HealthResponse)(nil),        // 3: wloop.plugin.v1.HealthResponse
+	(*StartRequest)(nil),          // 4: wloop.plugin.v1.StartRequest
+	(*StartResponse)(nil),         // 5: wloop.plugin.v1.StartResponse
+	(*StopRequest)(nil),           // 6: wloop.plugin.v1.StopRequest
+	(*StopResponse)(nil),          // 7: wloop.plugin.v1.StopResponse
+	(*NotifyRequest)(nil),         // 8: wloop.plugin.v1.NotifyRequest
+	(*NotifyResponse)(nil),        // 9: wloop.plugin.v1.NotifyResponse
+	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
 }
 var file_wloop_plugin_v1_plugin_proto_depIdxs = []int32{
-	0, // 0: wloop.plugin.v1.HealthResponse.status:type_name -> wloop.plugin.v1.Status
-	1, // 1: wloop.plugin.v1.NotifyRequest.units:type_name -> wloop.plugin.v1.Unit
-	2, // 2: wloop.plugin.v1.PluginService.Health:input_type -> wloop.plugin.v1.HealthRequest
-	4, // 3: wloop.plugin.v1.PluginService.Start:input_type -> wloop.plugin.v1.StartRequest
-	6, // 4: wloop.plugin.v1.PluginService.Stop:input_type -> wloop.plugin.v1.StopRequest
-	8, // 5: wloop.plugin.v1.PluginService.Notify:input_type -> wloop.plugin.v1.NotifyRequest
-	3, // 6: wloop.plugin.v1.PluginService.Health:output_type -> wloop.plugin.v1.HealthResponse
-	5, // 7: wloop.plugin.v1.PluginService.Start:output_type -> wloop.plugin.v1.StartResponse
-	7, // 8: wloop.plugin.v1.PluginService.Stop:output_type -> wloop.plugin.v1.StopResponse
-	9, // 9: wloop.plugin.v1.PluginService.Notify:output_type -> wloop.plugin.v1.NotifyResponse
-	6, // [6:10] is the sub-list for method output_type
-	2, // [2:6] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	0,  // 0: wloop.plugin.v1.HealthResponse.status:type_name -> wloop.plugin.v1.Status
+	10, // 1: wloop.plugin.v1.HealthResponse.failing_since:type_name -> google.protobuf.Timestamp
+	1,  // 2: wloop.plugin.v1.NotifyRequest.units:type_name -> wloop.plugin.v1.Unit
+	2,  // 3: wloop.plugin.v1.PluginService.Health:input_type -> wloop.plugin.v1.HealthRequest
+	4,  // 4: wloop.plugin.v1.PluginService.Start:input_type -> wloop.plugin.v1.StartRequest
+	6,  // 5: wloop.plugin.v1.PluginService.Stop:input_type -> wloop.plugin.v1.StopRequest
+	8,  // 6: wloop.plugin.v1.PluginService.Notify:input_type -> wloop.plugin.v1.NotifyRequest
+	3,  // 7: wloop.plugin.v1.PluginService.Health:output_type -> wloop.plugin.v1.HealthResponse
+	5,  // 8: wloop.plugin.v1.PluginService.Start:output_type -> wloop.plugin.v1.StartResponse
+	7,  // 9: wloop.plugin.v1.PluginService.Stop:output_type -> wloop.plugin.v1.StopResponse
+	9,  // 10: wloop.plugin.v1.PluginService.Notify:output_type -> wloop.plugin.v1.NotifyResponse
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_wloop_plugin_v1_plugin_proto_init() }
