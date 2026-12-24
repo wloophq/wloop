@@ -5,7 +5,7 @@ import type { J } from "../../lib/util";
 import { nav } from "../../state/route.svelte";
 import { FLOAT_ARM_MS, FLOAT_PEEK_LINGER_MS, FLOAT_PEEK_MS, floatDeps, floatLoad, floatState, itemKey, resetFloat } from "../../state/float.svelte";
 import { flushSync } from "svelte";
-import { notice, tasksState } from "../../state/store.svelte";
+import { notice, state, tasksState } from "../../state/store.svelte";
 import { draftGate, pendingDraft, reviewDraft, taskCatalog } from "../../testing/gates";
 import { FakeDaemon, Reply } from "../../testing/fakedaemon";
 import { net } from "../../state/api";
@@ -933,4 +933,16 @@ test("a later read keeps the queue on screen until it answers", async () => {
   await settle();
   expect(heading(c)).toBe("1 wait on you");
   expect(c.querySelectorAll(".fl-queue > li")).toHaveLength(1);
+});
+
+test("a stream that drops keeps no position in the queue beside the offline title", async () => {
+  served = { title: "Needs you", items: [item(1), item(2)] };
+  await floatLoad();
+  const c = render(FloatPanel).container;
+  floatState().show("panel");
+  await settle();
+  expect(c.querySelector(".fl-meta")!.textContent).toBe("1 of 2");
+  state.conn = "reconnecting";
+  await settle();
+  expect([heading(c), c.querySelector(".fl-meta")]).toEqual(["Offline", null]);
 });
