@@ -581,6 +581,7 @@ func TestAnswerRoutes(t *testing.T) {
 		{name: "orca unreadable", arrange: func(x setup) { x.sess.FailReads(errors.New("orca is down")) }, req: turns.AnswerRequest{Text: "go ahead", Source: turn.TUI}, route: turn.Resumed},
 		{name: "a session with no workspace", arrange: func(x setup) {
 			x.reg.Put(turn.Session{ID: "term_1", Pane: "tab-1:leaf-1", AgentSession: "s1", StartedAt: t0.Add(-2 * time.Hour), MCPAt: t0.Add(-2 * time.Hour)})
+			x.sess.Put("ws")
 			x.sess.Put("", turns.Terminal{Session: "term_1", LastOutput: t0.Add(-5 * time.Minute)})
 		}, req: turns.AnswerRequest{Text: "go ahead", Source: turn.TUI}, route: turn.Resumed},
 		{name: "quiet 61 minutes", arrange: func(x setup) {
