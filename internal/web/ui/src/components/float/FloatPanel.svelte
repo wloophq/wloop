@@ -18,6 +18,13 @@
   const f = floatState();
   const open = $derived(f.mode === "panel");
   const n = $derived(f.items.length);
+  const title = $derived.by(() => {
+    if (f.read === "offline") return t("Offline");
+    if (f.read === "failed") return t("Could not read the queue.");
+    if (!f.loaded) return t("Loading the queue...");
+    if (f.filtered) return tn("{n} of {total} wait on you", n, { total: fmtNumber(f.total) });
+    return n ? tn("{n} wait on you", n) : t("Nothing waits on you");
+  });
   const peeked: J = $derived(f.mode === "peek" ? f.peeked : null);
   const maxW = $derived(f.room.maxW || window.screen.availWidth);
   const maxH = $derived(f.room.maxH || window.screen.availHeight);
@@ -87,7 +94,7 @@
   });
 
   $effect(() => {
-    void [f.mode, f.peeked, f.items.length, f.read, maxW, maxH, menu, f.turns, f.kinds.length, f.size];
+    void [f.mode, f.peeked, f.items.length, f.read, f.loaded, maxW, maxH, menu, f.turns, f.kinds.length, f.size];
     queueMicrotask(() => report());
   });
 
@@ -162,9 +169,9 @@
       <section bind:this={panel} class="fl-panel" aria-label={f.title || undefined} onclickcapture={unarmed}>
         <header class="fl-head">
           <i class="fl-mark" aria-hidden="true"></i>
-          <h2>{f.filtered ? tn("{n} of {total} wait on you", n, { total: fmtNumber(f.total) }) : n ? tn("{n} wait on you", n) : t("Nothing waits on you")}</h2>
+          <h2>{title}</h2>
           <span class="fl-sp"></span>
-          {#if n}<span class="fl-meta">{t("{n} of {total}", { n: fmtNumber(f.current + 1), total: fmtNumber(n) })}</span>{/if}
+          {#if n && f.online}<span class="fl-meta">{t("{n} of {total}", { n: fmtNumber(f.current + 1), total: fmtNumber(n) })}</span>{/if}
           <button type="button" class="fl-quiet" aria-pressed={f.pinned ? "true" : "false"} onclick={() => f.setPinned(!f.pinned)}>{t("Pin")}</button>
           <span class="fl-menu">
             <button type="button" class="fl-quiet" aria-haspopup="menu" aria-expanded={menu ? "true" : "false"} aria-label={t("Hide")} onclick={() => (menu = !menu)}>⋯</button>
@@ -188,6 +195,8 @@
             <p class="fl-off">{t("The daemon is not answering.")}</p>
           {:else if f.read === "failed"}
             <p class="fl-off">{t("Could not read the queue.")}</p>
+          {:else if !f.loaded}
+            <p class="fl-off">{t("Loading the queue...")}</p>
           {:else}
             <Agents turns={f.turns} failed={f.turnsFailed} />
             <Queue {f} />

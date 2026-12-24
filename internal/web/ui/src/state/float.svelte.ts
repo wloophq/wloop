@@ -308,8 +308,9 @@ async function read(asked: Reads): Promise<void> {
     lose(failed.reason instanceof APIError && failed.reason.status > 0 ? "failed" : "offline");
     return retry();
   }
-  fl.read = "ok";
-  if (what.queue && sameFilter(filter, fl.filter)) applyQueue((q as PromiseFulfilledResult<J>).value, narrowed ? (whole as PromiseFulfilledResult<J>).value : undefined);
+  const stale = what.queue && !sameFilter(filter, fl.filter);
+  if (!stale) fl.read = "ok";
+  if (what.queue && !stale) applyQueue((q as PromiseFulfilledResult<J>).value, narrowed ? (whole as PromiseFulfilledResult<J>).value : undefined);
   if (tr.status === "rejected") {
     Object.assign(fl, { turns: null, turnsFailed: true });
     return retry();

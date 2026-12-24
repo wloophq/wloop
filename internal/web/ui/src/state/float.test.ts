@@ -379,3 +379,23 @@ test("the arming clock starts as the host says it showed the panel, not as the p
   f.show("panel");
   expect(f.clickArmed).toBe(false);
 });
+
+test("a queue read back for a filter that changed meanwhile leaves the widget offline until the new filter's read answers", async () => {
+  await floatLoad();
+  const f = floatState();
+  floatFollow.lost!();
+  const answers: ((v: J) => void)[] = [];
+  const held = () => new Promise<J>((r) => answers.push(r));
+  daemon.pages["/api/queue"] = held;
+  daemon.pages["/api/queue?q=retry"] = held;
+  void floatLoad();
+  await vi.advanceTimersByTimeAsync(0);
+  f.setFilter({ q: "retry", kinds: [] });
+  answers[0](structuredClone(served));
+  await vi.advanceTimersByTimeAsync(0);
+  expect([f.read, f.items.length, answers.length]).toEqual(["offline", 0, 3]);
+  answers[1](queue(served.items[0]));
+  answers[2](structuredClone(served));
+  await vi.advanceTimersByTimeAsync(0);
+  expect([f.read, f.items.length, f.total]).toEqual(["ok", 1, 3]);
+});
