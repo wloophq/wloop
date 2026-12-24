@@ -641,8 +641,6 @@ func TestAKnownConversationIsPlacedWithoutAskingSlack(t *testing.T) {
 		switch id {
 		case "C100":
 			return send.KnownConversation{ID: "C100", Name: "general", Kind: "channel", IsMember: true}, true
-		case "C300":
-			return send.KnownConversation{ID: "C300", Name: "old", Kind: "channel", IsMember: true, Archived: true}, true
 		case "D500":
 			return send.KnownConversation{ID: "D500", Kind: "im", DMUser: "U000000001", DMUserName: "alice"}, true
 		}
@@ -656,13 +654,72 @@ func TestAKnownConversationIsPlacedWithoutAskingSlack(t *testing.T) {
 	if res, err := f.svc.Resolve(ctx, send.Request{Target: "D500"}); err != nil || res.DMUser != "U000000001" || res.Conversation != "@alice" {
 		t.Fatalf("a known DM: %+v, %v", res, err)
 	}
-	if _, err := f.svc.Resolve(ctx, send.Request{Target: "C300"}); !errors.Is(err, send.ErrCannotPost) {
-		t.Fatalf("a known archived channel: %v, want ErrCannotPost", err)
-	}
 	if n := len(f.slack.Calls("conversations.info")) + len(f.slack.Calls("users.info")); n != 0 {
 		t.Fatalf("Slack was asked %d times about conversations the store knows", n)
 	}
 	if res, err := f.svc.Resolve(ctx, send.Request{Target: "G400"}); err != nil || res.Conversation != "#secret" || len(f.slack.Calls("conversations.info")) != 1 {
 		t.Fatalf("a conversation the store does not know: %+v, %v, %d calls", res, err, len(f.slack.Calls("conversations.info")))
+	}
+}
+
+func TestAStoredRefusalIsConfirmedWithSlack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		id      string
+		known   send.KnownConversation
+		refused string
+	}{
+		"joined since":     {id: "C100", known: send.KnownConversation{Name: "general", Kind: "channel"}},
+		"unarchived since": {id: "C100", known: send.KnownConversation{Name: "general", Kind: "channel", IsMember: true, Archived: true}},
+		"still outside":    {id: "C200", known: send.KnownConversation{Name: "outsiders", Kind: "channel"}, refused: "not a member of #outsiders"},
+		"still archived":   {id: "C300", known: send.KnownConversation{Name: "old", Kind: "channel", IsMember: true, Archived: true}, refused: "archived"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, newWorkspace())
+			tc.known.ID = tc.id
+			f.svc.Known = func(context.Context, string) (send.KnownConversation, bool) { return tc.known, true }
+			var learned []slack.ConversationInfo
+			f.svc.Learn = func(_ context.Context, c slack.ConversationInfo) { learned = append(learned, c) }
+			_, err := f.svc.Send(context.Background(), send.Request{Target: tc.id, Text: "hi"})
+			if tc.refused == "" {
+				if err != nil {
+					t.Fatalf("Send = %v", err)
+				}
+				onlyPost(t, f)
+			} else {
+				if !errors.Is(err, send.ErrCannotPost) || !strings.Contains(err.Error(), tc.refused) {
+					t.Fatalf("Send = %v, want ErrCannotPost saying %q", err, tc.refused)
+				}
+				assertNoPost(t, f)
+			}
+			if len(learned) != 1 || learned[0].ID != tc.id {
+				t.Fatalf("learned %+v, want what Slack says of %s", learned, tc.id)
+			}
+		})
+	}
+}
+
+func TestSlacksRefusalOfAStoredMembershipIsClearAndLearned(t *testing.T) {
+	t.Parallel()
+	for apiCode, want := range map[string]string{"not_in_channel": "not a member of #outsiders (C200)", "is_archived": "#outsiders (C200) is archived"} {
+		t.Run(apiCode, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, newWorkspace())
+			f.svc.Known = func(context.Context, string) (send.KnownConversation, bool) {
+				return send.KnownConversation{ID: "C200", Name: "outsiders", Kind: "channel", IsMember: true}, true
+			}
+			var learned []slack.ConversationInfo
+			f.svc.Learn = func(_ context.Context, c slack.ConversationInfo) { learned = append(learned, c) }
+			f.slack.Handle("chat.postMessage", func(url.Values) any { return map[string]any{"ok": false, "error": apiCode} })
+			_, err := f.svc.Send(context.Background(), send.Request{Target: "C200", Text: "hi"})
+			var api *slack.APIError
+			if !errors.Is(err, send.ErrCannotPost) || !errors.As(err, &api) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Send = %v, want ErrCannotPost saying %q", err, want)
+			}
+			if len(learned) != 1 || learned[0].ID != "C200" || learned[0].IsMember {
+				t.Fatalf("learned %+v, want what Slack says of C200", learned)
+			}
+		})
 	}
 }

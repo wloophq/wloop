@@ -3,6 +3,7 @@ package slack
 import (
 	"context"
 	"fmt"
+	"time"
 
 	dslack "github.com/wloophq/wloop/plugins/slack/domain"
 	"github.com/wloophq/wloop/plugins/slack/send"
@@ -99,6 +100,18 @@ func KnownOver(db *store.DB, log func(string, ...any)) send.Known {
 			}
 		}
 		return c, true
+	}
+}
+
+// LearnOver stores in db what Slack says of a conversation; a store error is logged.
+func LearnOver(db *store.DB, now func() time.Time, log func(string, ...any)) func(context.Context, slackapi.ConversationInfo) {
+	st := db.Slack()
+	return func(ctx context.Context, c slackapi.ConversationInfo) {
+		row := conversationRow("", c)
+		row.UpdatedAt = now()
+		if err := st.PutConversations(ctx, []store.ConversationRow{row}); err != nil && log != nil {
+			log("slack_learn conversation=%s error=%v", c.ID, err)
+		}
 	}
 }
 

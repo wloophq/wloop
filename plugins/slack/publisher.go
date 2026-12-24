@@ -540,7 +540,7 @@ func (p *Publisher) Publish(ctx context.Context, d draft.Draft) (draft.Evidence,
 			call, unchanged = c.RemoveReaction, "no_reaction"
 		}
 		if err := call(ctx, pl.res.Channel, pl.at, pl.reaction); err != nil && apiCode(err) != unchanged {
-			return draft.Evidence{}, p.failed(pl, err)
+			return draft.Evidence{}, p.failed(ctx, pl, err)
 		}
 		p.logf("slack_draft_published draft=%d delivery=%s channel=%s ts=%s", d.ID, d.Delivery, pl.res.Channel, pl.at)
 		return p.evidence(ctx, pl.res.Channel, pl.at, p.now()), nil
@@ -550,7 +550,7 @@ func (p *Publisher) Publish(ctx context.Context, d draft.Draft) (draft.Evidence,
 	posted, err := c.PostMessage(ctx, slackapi.PostArgs{Channel: pl.res.Channel, Text: pl.text, ThreadTS: pl.res.ThreadTS,
 		Broadcast: pl.res.ThreadTS != "" && d.Broadcast == draft.BroadcastOn})
 	if err != nil {
-		return draft.Evidence{}, p.failed(pl, err)
+		return draft.Evidence{}, p.failed(ctx, pl, err)
 	}
 	if posted.TS == "" {
 		return draft.Evidence{}, fmt.Errorf("%w to %s: Slack's answer names no message", src.ErrMayHavePosted, pl.where())
@@ -587,7 +587,7 @@ func (p *Publisher) change(ctx context.Context, d draft.Draft, pl plan) (draft.E
 		err = p.Send.Client.UpdateMessage(ctx, pl.res.Channel, pl.at, pl.text)
 	}
 	if err != nil {
-		return draft.Evidence{}, p.failed(pl, err)
+		return draft.Evidence{}, p.failed(ctx, pl, err)
 	}
 	p.logf("slack_draft_published draft=%d delivery=%s channel=%s ts=%s", d.ID, d.Delivery, pl.res.Channel, pl.at)
 	return ev, nil
@@ -598,7 +598,8 @@ func (p *Publisher) evidence(ctx context.Context, channel, ts string, at time.Ti
 	return draft.Evidence{Ref: send.Ref(channel, ts), Permalink: p.Send.Permalink(ctx, channel, ts), At: at}
 }
 
-func (p *Publisher) failed(pl plan, err error) error {
+func (p *Publisher) failed(ctx context.Context, pl plan, err error) error {
+	err = p.Send.Refused(ctx, pl.res, err)
 	if written(err) {
 		return fmt.Errorf("%w to %s: %w", src.ErrMayHavePosted, pl.where(), err)
 	}
@@ -887,7 +888,8 @@ func (p *plugin) publisher() (*Publisher, error) {
 	if p.src == nil || p.slack.Client == nil || p.slack.Tokens == nil {
 		return nil, send.ErrNotLoggedIn
 	}
-	s := &send.Service{Client: p.slack.Client, Log: p.log, PostAllowlist: p.cfg.PostAllowlist, Stored: StoredOver(p.db, p.log), Known: KnownOver(p.db, p.log)}
+	s := &send.Service{Client: p.slack.Client, Log: p.log, PostAllowlist: p.cfg.PostAllowlist, Stored: StoredOver(p.db, p.log), Known: KnownOver(p.db, p.log),
+		Learn: LearnOver(p.db, p.now, p.log)}
 	pub := PublisherOver(p.db, s, p.slack.Tokens.Load, p.host.Items, p.now, p.log)
 	pub.Profile = p.host.Profile
 	return pub, nil

@@ -9,6 +9,9 @@ import (
 
 func init() {
 	reads = append(reads, "SlackStore.Members")
+	writes = append(writes, writeCase{method: "SlackStore.SetMember", call: func(ctx context.Context, e *noteEnv) error {
+		return e.db.Slack().SetMember(ctx, "C0001", true, noteAt)
+	}})
 	writes = append(writes, writeCase{method: "SlackStore.PutMembers", call: func(ctx context.Context, e *noteEnv) error {
 		return e.db.Slack().PutMembers(ctx, MembersRow{Conversation: "C0001", Members: []string{"U0000000001"}, Fetched: noteAt})
 	}})

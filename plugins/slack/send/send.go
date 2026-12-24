@@ -2,6 +2,7 @@
 package send
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,8 +47,11 @@ type Service struct {
 	PostAllowlist []string
 	// Stored finds the thread of a message without asking Slack; nil asks Slack.
 	Stored Stored
-	// Known finds a conversation without asking Slack; nil asks Slack.
+	// Known finds a conversation without asking Slack; nil asks Slack. It places a post, but never refuses one:
+	// what it holds may be older than the user's joining, so Slack confirms a refusal.
 	Known Known
+	// Learn takes what Slack says of a conversation Known was wrong or unsure about; nil drops it.
+	Learn func(ctx context.Context, c slack.ConversationInfo)
 
 	dir directory
 }
@@ -130,7 +134,7 @@ func (s *Service) Send(ctx context.Context, r Request) (Sent, error) {
 		Broadcast: r.Broadcast && res.ThreadTS != "",
 	})
 	if err != nil {
-		return Sent{}, loggedOut(err)
+		return Sent{}, loggedOut(s.Refused(ctx, res, err))
 	}
 	channel := posted.Channel
 	if channel == "" {
@@ -195,13 +199,19 @@ func (s *Service) conversation(ctx context.Context, id string) (Resolved, error)
 }
 
 func (s *Service) conversationInfo(ctx context.Context, id string) (Resolved, slack.ConversationInfo, error) {
+	known := false
 	if s.Known != nil {
-		if c, ok := s.Known(ctx, id); ok {
-			res, err := c.resolved()
-			return res, c.info(), err
+		var c KnownConversation
+		if c, known = s.Known(ctx, id); known {
+			if res, err := c.resolved(); err == nil {
+				return res, c.info(), nil
+			}
 		}
 	}
 	info, err := s.Client.ConversationInfo(ctx, id)
+	if err == nil && known {
+		s.learn(ctx, id, info)
+	}
 	if err != nil {
 		if code(err) == "channel_not_found" {
 			return Resolved{}, info, fmt.Errorf("%w: no conversation %s", ErrCannotPost, id)
@@ -236,6 +246,36 @@ func (s *Service) conversationInfo(ctx context.Context, id string) (Resolved, sl
 		res.Conversation = "#" + info.Name
 	}
 	return res, info, nil
+}
+
+func (s *Service) learn(ctx context.Context, id string, info slack.ConversationInfo) {
+	if s.Learn != nil {
+		info.ID = cmp.Or(info.ID, id)
+		s.Learn(ctx, info)
+	}
+}
+
+// Refused is err, a failed write to res, as ErrCannotPost when Slack refused it because the user is not in the
+// conversation or it is archived; Learn then takes what Slack says of it, so the next post is refused before it is tried.
+func (s *Service) Refused(ctx context.Context, res Resolved, err error) error {
+	var why string
+	switch code(err) {
+	case "not_in_channel":
+		why = fmt.Sprintf("not a member of %s (%s)", res.Conversation, res.Channel)
+	case "is_archived":
+		why = fmt.Sprintf("%s (%s) is archived", res.Conversation, res.Channel)
+	default:
+		return err
+	}
+	if s.Learn != nil {
+		info, ierr := s.Client.ConversationInfo(ctx, res.Channel)
+		if ierr == nil {
+			s.learn(ctx, res.Channel, info)
+		} else if s.Log != nil {
+			s.Log("slack_refused channel=%s error=%v", res.Channel, ierr)
+		}
+	}
+	return fmt.Errorf("%w: %s: %w", ErrCannotPost, why, err)
 }
 
 func conversationName(c slack.ConversationInfo) string { return c.Name }

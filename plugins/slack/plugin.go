@@ -123,7 +123,7 @@ func newPlugin(cfg config.Config, h host.Broker, db *store.DB, s Slack, log func
 	p.poll = newPoller(p)
 	p.poll.Search = p.search
 	p.events = &stream{now: p.now, team: func() string { t, _ := src.viewer(); return t }, metrics: p.slack.Metrics, log: p.logf,
-		deliver: p.deliver}
+		deliver: p.deliver, viewer: a.viewer, member: p.member}
 	p.job = p.extraction()
 	p.wake = newWaker(p)
 	p.reports = newReporter(p)
@@ -275,6 +275,13 @@ func (p *plugin) deliver(ctx context.Context, d dslack.Delta) {
 	}
 	p.slack.Metrics.Admitted(d.Via)
 	p.src.inbox.add(v.object, v.kind, d)
+}
+
+// member stores that the viewer joined or left a conversation the store holds.
+func (p *plugin) member(ctx context.Context, conversation string, in bool) {
+	if err := p.src.db.SetMember(ctx, conversation, in, p.now()); err != nil && ctx.Err() == nil {
+		p.logf("slack membership of %s: %v", conversation, err)
+	}
 }
 
 // errNotFound is a unit that is not Slack's.

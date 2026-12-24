@@ -88,7 +88,7 @@ type KnownConversation struct {
 	IsMember, Archived                 bool
 }
 
-// resolved is c as a post is placed in it, refused as Slack's answer would be.
+// resolved is c as a post is placed in it; an error is what the stored copy says, for Slack to confirm.
 func (c KnownConversation) resolved() (Resolved, error) {
 	if c.Archived {
 		return Resolved{}, fmt.Errorf("%w: %s is archived", ErrCannotPost, c.ID)
