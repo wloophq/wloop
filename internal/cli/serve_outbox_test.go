@@ -303,3 +303,26 @@ func storeApproved(ctx context.Context, st sqlite.GateStore, g gate.Gate) error 
 	}
 	return st.Applied(ctx, opened.ID)
 }
+
+// staticBases answer one basis at once.
+type staticBases string
+
+func (b staticBases) Live(context.Context, unit.ProviderID, unit.Unit, string) (string, error) {
+	return string(b), nil
+}
+
+// A basis a page found unread notes its unit's drafts once a read tells it, so the clients read the page again.
+func TestABasisReadThePageDidNotWaitForNotesItsDrafts(t *testing.T) {
+	t.Parallel()
+	e := &Env{changes: change.NewLog(change.DefaultWindow, nil)}
+	var reads sync.WaitGroup
+	b := recentBases(staticBases("c1"), clockFunc(func() time.Time { return testNow }), &reads, e.basisMoved, nil)
+	from := e.changes.Gen()
+	if _, err := b.Known(context.Background(), threadUnit.Provider, threadUnit, "review"); !errors.Is(err, outbox.ErrBasisUnread) {
+		t.Fatalf("Known before any read answered: %v", err)
+	}
+	reads.Wait()
+	if c := e.changes.Since(from, port.TopicDrafts); !slices.Equal(c.Units, []unit.Unit{threadUnit}) {
+		t.Fatalf("notes after the read %+v, want the drafts of %v", c, threadUnit)
+	}
+}

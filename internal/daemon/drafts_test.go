@@ -983,6 +983,7 @@ func TestAHeldPublisherCostsOnePageBudget(t *testing.T) {
 			"the task of the gates": func() { get(t, r.s, api.TaskPath("t-0000000000000007"), nil) },
 			"the drafts":            func() { get(t, r.s, api.Drafts, nil) },
 			"the gates":             func() { get(t, r.s, api.GatesPath, nil) },
+			"the queue":             func() { get(t, r.s, api.QueueAllPath, nil) },
 		} {
 			r.s.draftWheres.Clear()
 			start := time.Now()

@@ -10,10 +10,16 @@ import (
 	"github.com/wloophq/wloop/internal/domain/unit"
 )
 
+// ErrBasisUnread: no read of the basis has answered yet.
+var ErrBasisUnread = errors.New("the live basis is not read yet")
+
 // Recent is optional: Bases that also serve a read of a unit's basis made a while ago, to a reader that
-// takes one, as Staleness does for a draft's card. Live still reads now.
+// takes one, as Staleness and KnownStaleness do for a draft's card. Live still reads now.
 type Recent interface {
+	// Recent waits for a read when none answered recently enough.
 	Recent(ctx context.Context, publisher unit.ProviderID, u unit.Unit, kind string) (string, error)
+	// Known never waits: ErrBasisUnread when none did, with a read started.
+	Known(ctx context.Context, publisher unit.ProviderID, u unit.Unit, kind string) (string, error)
 }
 
 // RecentBases are Bases whose Recent shares one read per publisher, unit and kind among every caller within
@@ -27,10 +33,14 @@ type RecentBases struct {
 	// Fresh is how long a read serves; ReadTimeout bounds one read.
 	Fresh, ReadTimeout time.Duration
 	// Reads runs the reads that outlive their caller; its owner waits on it before what Bases reach goes away.
+	// With none, a read runs in its caller, so Known waits for it as Recent does.
 	// Nil reads in the caller.
 	Reads *sync.WaitGroup
 	// Log reports a read that failed for another reason than a deadline; nil reports none.
 	Log func(format string, args ...any)
+	// Moved is told the unit of each read that answers another basis than Known's callers were told, so what
+	// they showed is read again; nil tells none.
+	Moved func(u unit.Unit)
 
 	mu    sync.Mutex
 	reads map[string]*basisReads
@@ -41,12 +51,14 @@ var (
 	_ Recent = (*RecentBases)(nil)
 )
 
-// basisRead is one live read: done closes once live or err is set, at when it started.
+// basisRead is one live read: done closes once live or err is set, at when it started. unread says, under
+// RecentBases.mu, that Known answered ErrBasisUnread while it was on its way.
 type basisRead struct {
-	done chan struct{}
-	live string
-	err  error
-	at   time.Time
+	done   chan struct{}
+	live   string
+	err    error
+	at     time.Time
+	unread bool
 }
 
 func (r *basisRead) answered() bool {
@@ -78,6 +90,34 @@ func (b *RecentBases) Recent(ctx context.Context, publisher unit.ProviderID, u u
 	}
 }
 
+func (b *RecentBases) Known(_ context.Context, publisher unit.ProviderID, u unit.Unit, kind string) (string, error) {
+	r, answer := b.read(publisher, u, kind)
+	if answer != nil {
+		return answer.live, answer.err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if r.answered() {
+		return r.live, r.err
+	}
+	r.unread = true
+	return "", ErrBasisUnread
+}
+
+// moved says whether r, which answered, tells another basis than callers were told while it was on its way: last's,
+// the answer before it, or none, which a failed read is too.
+func (b *RecentBases) moved(r, last *basisRead) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if r.unread {
+		return r.err == nil
+	}
+	if last == nil {
+		return false
+	}
+	return (last.err == nil) != (r.err == nil) || r.err == nil && last.live != r.live
+}
+
 // read is the key's newest read, started now when none is on its way or fresh, and the newest that answered,
 // nil when none has.
 func (b *RecentBases) read(publisher unit.ProviderID, u unit.Unit, kind string) (newest, answer *basisRead) {
@@ -93,6 +133,9 @@ func (b *RecentBases) read(publisher unit.ProviderID, u unit.Unit, kind string) 
 			b.Log("drafts: the live basis of %s: %v", u, r.err)
 		}
 		close(r.done)
+		if b.Moved != nil && b.moved(r, answer) {
+			b.Moved(u)
+		}
 	}
 	if b.Reads == nil {
 		run()

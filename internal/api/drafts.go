@@ -106,7 +106,8 @@ type Draft struct {
 	// PinnedBy is the open question message whose option or confirm pins the draft, 0 for none. Approving the
 	// draft at the pinned rev picks that option; clients show it under the option where the question shows.
 	PinnedBy int64 `json:"pinned_by,omitempty"`
-	// StaleUnknown says the unit's live basis could not be read in time, so Stale is not known; the approval
+	// StaleUnknown says the unit's live basis was not read in time, or, in the pages that list many units'
+	// drafts (the queues, home, search and the task views), not read yet, so Stale is not known; the approval
 	// stays offered, and approving and sending re-check it live.
 	StaleUnknown bool `json:"stale_unknown,omitempty"`
 	// TextLocked says the draft's kind lets no person change its text, which its publisher may not post.

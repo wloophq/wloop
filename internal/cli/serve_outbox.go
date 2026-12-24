@@ -45,7 +45,7 @@ func (e *Env) serveOutbox(d daemon.Deps, db *sqlite.DB, cfg config.Config, mods 
 	}
 	effects := publishers(pubs, cfg)
 	e.outbox = &outbox.Service{Store: endingDrafts{Store: db.Drafts(), ended: e.draftEnded, logf: logf}, Gates: draftGates{e, db, logf}, Effects: effects, Targets: targets, Policies: e.outboxPolicies(), Facts: e.draftFacts,
-		Kinds: draftKinds, Bases: recentBases(publisherBases(effects), clockFunc(e.Now), e.background, logf), OnSent: []func(context.Context, draft.Draft) error{e.draftSent, e.ruleSent},
+		Kinds: draftKinds, Bases: recentBases(publisherBases(effects), clockFunc(e.Now), e.background, e.basisMoved, logf), OnSent: []func(context.Context, draft.Draft) error{e.draftSent, e.ruleSent},
 		Posts:  deliveryPosts,
 		Broken: e.brokenWorkflows,
 		Silent: builtin.SilentEffect,
@@ -74,9 +74,16 @@ func (e *Env) serveOutbox(d daemon.Deps, db *sqlite.DB, cfg config.Config, mods 
 func publisherBases(effects outbox.Effects) outbox.Bases { return basesOf(effects) }
 
 // recentBases share a unit's basis read among the drafts' cards for basisFresh, a read bounded by basisReadTimeout
-// and run on reads, which serve waits for.
-func recentBases(b outbox.Bases, clock port.Clock, reads *sync.WaitGroup, logf func(string, ...any)) *outbox.RecentBases {
-	return &outbox.RecentBases{Bases: b, Clock: clock, Fresh: basisFresh, ReadTimeout: basisReadTimeout, Reads: reads, Log: logf}
+// and run on reads, which serve waits for; moved is told each unit whose basis they tell anew.
+func recentBases(b outbox.Bases, clock port.Clock, reads *sync.WaitGroup, moved func(unit.Unit), logf func(string, ...any)) *outbox.RecentBases {
+	return &outbox.RecentBases{Bases: b, Clock: clock, Fresh: basisFresh, ReadTimeout: basisReadTimeout, Reads: reads, Moved: moved, Log: logf}
+}
+
+// basisMoved notes the drafts of u, whose live basis a read told anew, so the pages that show them are read again.
+func (e *Env) basisMoved(u unit.Unit) {
+	if e.changes != nil {
+		e.changes.Note(port.TopicDrafts, u)
+	}
 }
 
 const (
