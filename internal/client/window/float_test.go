@@ -165,6 +165,11 @@ func TestParseFloatMessage(t *testing.T) {
 		{`{"type":"float:filter","filter":{}}`, FloatMessage{Kind: FloatFilterSet}, true},
 		{`{"type":"float:filter"}`, FloatMessage{}, false},
 		{`{"type":"float:size","w":0,"h":32}`, FloatMessage{}, false},
+		{`{"type":"float:resize"}`, FloatMessage{Kind: FloatResize}, true},
+		{`{"type":"float:panelsize","w":620,"h":480}`, FloatMessage{Kind: FloatPanelSize, W: 620, H: 480}, true},
+		{`{"type":"float:panelsize","w":620,"h":0}`, FloatMessage{Kind: FloatPanelSize, W: 620}, true},
+		{`{"type":"float:panelsize","w":-1,"h":480}`, FloatMessage{}, false},
+		{`{"type":"float:panelsize","w":620,"h":-1}`, FloatMessage{}, false},
 		{`{"type":"float:move","x":1}`, FloatMessage{}, false},
 		{`float:size {"w":460,"h":600}`, FloatMessage{}, false},
 		{`{"w":460,"h":600}`, FloatMessage{}, false},
@@ -1095,4 +1100,122 @@ func TestTheConfiguredFilterIsTheDefaultUntilOneIsSet(t *testing.T) {
 	if got := New(Config{Host: &fakeHost{}, Defaults: d, FloatFilter: "asked-by:ana"}).FloatFilter(); got.Q != "asked-by:ana" {
 		t.Fatalf("an unreadable saved filter gave %+v, want the configured one", got)
 	}
+}
+
+func TestPanelSizeSavesAndLoads(t *testing.T) {
+	d := memDefaults{}
+	if got, ok := LoadPanelSize(d); ok || got != (PanelSize{}) {
+		t.Fatalf("loaded %+v from empty defaults", got)
+	}
+	want := PanelSize{W: 620, H: 480}
+	SavePanelSize(d, want)
+	if len(d) != 1 || d[PanelSizeKey] == "" || !strings.HasPrefix(PanelSizeKey, PlacementKey+".") {
+		t.Fatalf("saved %v, want one value under %q, beside the placement", d, PanelSizeKey)
+	}
+	if got, ok := LoadPanelSize(d); !ok || got != want {
+		t.Fatalf("loaded %+v %v, want %+v", got, ok, want)
+	}
+}
+
+func TestAnUnreadablePanelSizeLoadsAsNone(t *testing.T) {
+	for _, v := range []string{"{", `{"w":-1,"h":300}`, `{"w":600,"h":-3}`, `"wide"`} {
+		if got, ok := LoadPanelSize(memDefaults{PanelSizeKey: v}); ok || got != (PanelSize{}) {
+			t.Errorf("%s loaded as %+v", v, got)
+		}
+	}
+}
+
+// The size the person gave the panel is kept as they chose it, past the room
+// it now has, and told to the page with every show, after a restart too; a
+// reset is kept as the default.
+func TestThePanelsSizeSurvivesARestartAndReachesItsPage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := memDefaults{}
+		open := func() *rig {
+			r := dockedRigIn(t, d)
+			r.host.handlers().OnFloat(FloatMessage{Window: FloatTab, Kind: FloatOpenPanel})
+			r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatClose}))
+			return r
+		}
+		r := open()
+		if got := r.host.lastTold().Size; got != (PanelSize{}) {
+			t.Fatalf("told %+v before any size was chosen", got)
+		}
+		r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatSize, W: 476, H: 600, Mode: ModePanel}))
+		chosen := PanelSize{W: 5000, H: 480}
+		r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatPanelSize, W: chosen.W, H: chosen.H}))
+		if got := r.host.lastTold().Size; got != (PanelSize{}) {
+			t.Fatalf("told its own choice back to the page: %+v", got)
+		}
+		r = open()
+		if got := r.host.lastTold().Size; got != chosen {
+			t.Fatalf("after a restart told %+v, want %+v", got, chosen)
+		}
+		r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatPanelSize}))
+		r = open()
+		if got := r.host.lastTold().Size; got != (PanelSize{}) {
+			t.Fatalf("after a reset told %+v, want the default", got)
+		}
+	})
+}
+
+// The tab has no panel to size.
+func TestOnlyThePanelSetsItsSize(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := memDefaults{}
+		r := dockedRigIn(t, d)
+		r.host.handlers().OnFloat(FloatMessage{Window: FloatTab, Kind: FloatPanelSize, W: 600, H: 600})
+		if d[PanelSizeKey] != "" {
+			t.Fatalf("the tab saved %s", d[PanelSizeKey])
+		}
+	})
+}
+
+// The free corner is the one that moves as the panel's size changes, the
+// opposite of the one PanelFrame holds still, which a panel pushed back
+// inside the screen changes.
+func TestTheFreeCornerIsTheOneThatMoves(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		tab  Rect
+		edge string
+		w, h float64
+		want string
+	}{
+		{"docked right, high", Rect{X: 1478, Y: 260, W: 34, H: 84}, EdgeRight, 476, 600, CornerBottomLeft},
+		{"docked right, low", Rect{X: 1478, Y: 800, W: 34, H: 84}, EdgeRight, 476, 600, CornerTopLeft},
+		{"docked left, high", Rect{X: 0, Y: 260, W: 34, H: 84}, EdgeLeft, 476, 600, CornerBottomRight},
+		{"docked left, low", Rect{X: 0, Y: 800, W: 34, H: 84}, EdgeLeft, 476, 600, CornerTopRight},
+		{"free, below on the left", Rect{X: 100, Y: 100, W: 112, H: 32}, "", 476, 600, CornerBottomRight},
+		{"free, below on the right", Rect{X: 1300, Y: 100, W: 112, H: 32}, "", 476, 600, CornerBottomLeft},
+		{"free, above on the left", Rect{X: 100, Y: 880, W: 112, H: 32}, "", 476, 600, CornerTopRight},
+		{"free, above on the right", Rect{X: 1300, Y: 880, W: 112, H: 32}, "", 476, 600, CornerTopLeft},
+		{"docked right, high, pushed up by the screen's bottom", Rect{X: 1478, Y: 260, W: 34, H: 84}, EdgeRight, 476, 800, CornerTopLeft},
+		{"docked right, low, pushed down by the screen's top", Rect{X: 1478, Y: 500, W: 34, H: 84}, EdgeRight, 476, 700, CornerBottomLeft},
+		{"as tall as its room", Rect{X: 1478, Y: 260, W: 34, H: 84}, EdgeRight, 476, 5000, CornerTopLeft},
+		{"free, below on the left, pushed left by the screen's side", Rect{X: 640, Y: 100, W: 112, H: 32}, "", 900, 600, CornerBottomLeft},
+		{"not drawn yet", Rect{X: 1478, Y: 800, W: 34, H: 84}, EdgeRight, 0, 0, CornerTopLeft},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := PanelFree(c.tab, c.edge, c.w, c.h, []Screen{laptop}); got != c.want {
+				t.Fatalf("free corner %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A shown panel's page learns that its free corner changed as its size does.
+func TestThePanelsPageIsToldItsFreeCorner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := dockedRig(t)
+		r.host.handlers().OnFloat(FloatMessage{Window: FloatTab, Kind: FloatOpenPanel})
+		r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatClose}))
+		if got := r.host.lastTold().Free; got != CornerBottomLeft {
+			t.Fatalf("opened with the free corner %q, want %q", got, CornerBottomLeft)
+		}
+		r.host.handlers().OnFloat(panelMsg(FloatMessage{Kind: FloatSize, W: 476, H: 800, Mode: ModePanel}))
+		if got := r.host.lastTold(); got.Free != CornerTopLeft || got.Mode != ModePanel {
+			t.Fatalf("pushed up by the screen's bottom, told %+v, want the free corner %q", got, CornerTopLeft)
+		}
+	})
 }

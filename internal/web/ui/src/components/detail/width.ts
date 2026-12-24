@@ -1,6 +1,7 @@
+import { bounded } from "../../lib/resize";
+
 export const DETAIL_WIDTH_KEY = "loop.detailWidth";
 export const DETAIL_WIDTH_MIN = 300;
-export const DETAIL_WIDTH_STEP = 16;
 
 // sheet is where the detail width is read and kept: the stylesheet's --detail-width and the browser's storage;
 // tests replace it.
@@ -19,8 +20,7 @@ export function maxDetailWidth(viewport: number): number {
 }
 
 export function clampDetailWidth(px: number, viewport: number): number {
-  const w = Number.isFinite(px) ? Math.round(px) : defaultDetailWidth();
-  return Math.min(maxDetailWidth(viewport), Math.max(DETAIL_WIDTH_MIN, w));
+  return bounded(Number.isFinite(px) ? px : defaultDetailWidth(), { min: DETAIL_WIDTH_MIN, max: maxDetailWidth(viewport) });
 }
 
 export function storedDetailWidth(viewport: number): number {

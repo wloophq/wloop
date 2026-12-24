@@ -154,6 +154,8 @@ The entries a rule lets pass, each with its reason. An entry that matches nothin
 | `place` | ✅ | a method of the floating widget's page bridge the host calls |
 | `plan` | ✅ | the plan tab's key |
 | `quit` | ✅ | a core action's id |
+| `resize` | ✅ | a method of the floating widget's page bridge the host calls |
+| `resized` | ✅ | a method of the floating widget's page bridge the host calls |
 | `retry` | ✅ | a draft verb's handler |
 | `review` | ✅ | a command's action id and the review's context |
 | `reviewed` | ✅ | a project verb's handler |

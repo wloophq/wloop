@@ -123,7 +123,7 @@ test("a peek the host shows lasts its while, then ends, and the item stays the o
   await floatLoad();
   const f = floatState();
   f.show("peek", { item: itemKey(served.items[1]), side: "left", maxW: 1400, maxH: 900 });
-  expect([f.mode, f.peeking, f.peeked.task.id, f.room]).toEqual(["peek", true, "t-2", { side: "left", maxW: 1400, maxH: 900 }]);
+  expect([f.mode, f.peeking, f.peeked.task.id, f.room]).toEqual(["peek", true, "t-2", { side: "left", maxW: 1400, maxH: 900, free: "" }]);
   await vi.advanceTimersByTimeAsync(FLOAT_PEEK_MS);
   expect([f.mode, f.peeking]).toEqual(["peek", false]);
   f.show("panel");

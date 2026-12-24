@@ -114,3 +114,18 @@ test("the arrows widen and narrow the panel and keep the width", async () => {
   expect(root().getPropertyValue("--detail-width")).toBe("364px");
   expect(handle.getAttribute("aria-valuenow")).toBe("364");
 });
+
+test("a drag sizes the panel to the pointer, marks the page while held, and keeps the width on release", async () => {
+  sheet.cssWidth = () => "380px";
+  const store = memory(null);
+  sheet.storage = () => store;
+  const { container } = render(DetailResize);
+  const handle = container.querySelector("#detail-resize") as HTMLElement;
+  await fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1000 });
+  expect(root().getPropertyValue("--detail-width")).toBe("380px");
+  await fireEvent.pointerDown(handle, { pointerId: 1, clientX: 1220 });
+  await fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1100 });
+  expect([root().getPropertyValue("--detail-width"), document.body.classList.contains("resizing"), store.value]).toEqual(["500px", true, null]);
+  await fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1100 });
+  expect([document.body.classList.contains("resizing"), store.value]).toEqual([false, "500"]);
+});

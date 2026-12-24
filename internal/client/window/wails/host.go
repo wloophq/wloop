@@ -156,6 +156,9 @@ type host struct {
 	panelMode          string
 	overTab, overPanel bool
 	grace              int
+	// resizing says a resize of the panel is being followed, and holding that
+	// a grace waits for a mouse button to be let go.
+	resizing, holding bool
 	// panelKeyable is read on the main thread, where AppKit asks whether the
 	// panel window may become key.
 	panelKeyable atomic.Bool
@@ -171,6 +174,7 @@ const (
 type floatNative struct {
 	buttonsUp func() bool
 	frame     func() window.Rect
+	pointer   func() window.Point
 	run       func(js string)
 	load      func(url string)
 	show      func()
@@ -184,6 +188,10 @@ func appKitFloat(w *application.WebviewWindow) floatNative {
 		frame: func() (f window.Rect) {
 			application.InvokeSync(func() { f = frameOf(nsWindow(w)) })
 			return f
+		},
+		pointer: func() (p window.Point) {
+			application.InvokeSync(func() { p = mouseLocation() })
+			return p
 		},
 		run:      func(js string) { evalJS(w, js) },
 		load:     func(url string) { w.SetURL(url) },
@@ -563,7 +571,11 @@ func (h *host) pointer(win string, inside bool) {
 }
 
 // startGrace asks the full panel's page to leave after floatGrace while the
-// pointer is over neither window, unless it moves before then.
+// pointer is over neither window, unless it moves before then. AppKit may
+// hold the pointer's entries and exits back while a button is down, so the
+// page is not asked then, and the pointer's place as the grace ends decides,
+// read again each grace while it is over a window AppKit has not said it
+// entered.
 func (h *host) startGrace() {
 	if h.overTab || h.overPanel || h.panelMode != window.ModePanel {
 		return
@@ -574,13 +586,79 @@ func (h *host) startGrace() {
 		case <-h.done:
 		case <-time.After(floatGrace):
 			h.do(func() {
-				if at == h.grace && h.panelMode == window.ModePanel {
+				if at != h.grace || h.panelMode != window.ModePanel {
+					return
+				}
+				switch {
+				case h.resizing || !h.native.buttonsUp():
+					h.holdGrace()
+				case h.pointerOverFloat():
+					h.startGrace()
+				default:
 					h.panelNative.run(bridgeJS("leave"))
 				}
 			})
 		}
 	})
 }
+
+// holdGrace starts the grace over once every mouse button is up.
+func (h *host) holdGrace() {
+	if h.holding || h.resizing {
+		return
+	}
+	h.holding = true
+	h.whileHeld(h.native, dropPoll, nil, func() {
+		h.holding = false
+		h.released()
+	})
+}
+
+// released starts the grace over after a held button was let go, trusting no
+// entry or exit AppKit reported meanwhile.
+func (h *host) released() {
+	h.overTab, h.overPanel = false, false
+	h.grace++
+	h.startGrace()
+}
+
+func (h *host) pointerOverFloat() bool {
+	at := h.native.pointer()
+	return h.native.frame().Contains(at) || h.panelNative.frame().Contains(at)
+}
+
+// resizePoll is how often a resize of the panel reads the pointer, about once
+// a frame.
+const resizePoll = 16 * time.Millisecond
+
+// followResize tells the panel's page how far the pointer went since it
+// pressed a resize handle, until the button is up. The page cannot read that
+// from its own events: WebKit places an event on the screen by where the
+// window is as it handles it, and the window moves as the panel grows to the
+// left or up.
+func (h *host) followResize() {
+	if h.resizing || h.panelMode != window.ModePanel {
+		return
+	}
+	h.resizing = true
+	start := h.panelNative.pointer()
+	last := start
+	h.whileHeld(h.panelNative, resizePoll, func() {
+		at := h.panelNative.pointer()
+		if at == last {
+			return
+		}
+		last = at
+		h.panelNative.run(resizeJS(window.Point{X: at.X - start.X, Y: at.Y - start.Y}))
+	}, func() {
+		h.resizing = false
+		h.panelNative.run(bridgeJS("resized"))
+		h.released()
+	})
+}
+
+// resizeJS tells the panel's page how far the pointer resizing it went.
+func resizeJS(by window.Point) string { return bridgeJS("resize", by.X, by.Y) }
 
 // bridgeJS calls method on the page's bridge with args, each as JSON.
 func bridgeJS(method string, args ...any) string {
@@ -608,13 +686,16 @@ func panelShowJS(p window.PanelPlace) string {
 		Side   string             `json:"side"`
 		MaxW   float64            `json:"maxW"`
 		MaxH   float64            `json:"maxH"`
+		Free   string             `json:"free"`
+		Size   window.PanelSize   `json:"size"`
 		Filter window.FloatFilter `json:"filter"`
-	}{p.Item, p.Side, p.MaxW, p.MaxH, p.Filter})
+	}{p.Item, p.Side, p.MaxW, p.MaxH, p.Free, p.Size, p.Filter})
 }
 
 // pageMessage hands the controller a message one of the float's pages sent
 // from the origin its window loaded, in its main frame, naming the window it
-// came from; any other message is dropped.
+// came from; any other message is dropped. A resize of the panel is the
+// host's own to follow.
 func (h *host) pageMessage(windowName, message, origin string, mainFrame bool) {
 	from := map[string]string{floatName: window.FloatTab, floatPanelName: window.FloatPanel}[windowName]
 	if from == "" || !mainFrame {
@@ -631,6 +712,12 @@ func (h *host) pageMessage(windowName, message, origin string, mainFrame bool) {
 			loaded = h.floatPanelURL
 		}
 		if !sameOrigin(origin, loaded) {
+			return
+		}
+		if m.Kind == window.FloatResize {
+			if from == window.FloatPanel {
+				h.followResize()
+			}
 			return
 		}
 		if on := h.handlers().OnFloat; on != nil {
@@ -682,28 +769,31 @@ func (h *host) floatMoved() {
 	if on := h.handlers().OnFloatMoving; on != nil {
 		on()
 	}
-	h.afterRelease(h.dropped)
+	h.whileHeld(h.native, dropPoll, nil, h.dropped)
 }
 
 // dropPoll is how often a held button is checked for its release: AppKit
 // sends the window no mouse-up for a drag the window server runs.
 const dropPoll = 30 * time.Millisecond
 
-// afterRelease runs fn on the worker once no mouse button is down. It is
-// called on the worker, which running counts, so its Add never races stop's
-// Wait.
-func (h *host) afterRelease(fn func()) {
+// whileHeld runs held, unless nil, on the worker at each poll that finds a
+// mouse button down, then released once none is. It is called on the worker,
+// which running counts, so its Add never races stop's Wait.
+func (h *host) whileHeld(n floatNative, every time.Duration, held, released func()) {
 	h.running.Go(func() {
-		tick := time.NewTicker(dropPoll)
+		tick := time.NewTicker(every)
 		defer tick.Stop()
 		for {
 			select {
 			case <-h.done:
 				return
 			case <-tick.C:
-				if h.native.buttonsUp() {
-					h.do(fn)
+				if n.buttonsUp() {
+					h.do(released)
 					return
+				}
+				if held != nil {
+					h.do(held)
 				}
 			}
 		}

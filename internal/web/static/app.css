@@ -1092,10 +1092,26 @@ html.float-page body { display: block; overflow: hidden; }
 .fl-ring .track { stroke: var(--rule); }
 .fl-ring .arc { stroke: var(--loop); stroke-linecap: round; }
 .fl-panel {
-  display: flex; flex-direction: column; width: min(460px, calc(var(--fl-max-w) - 16px)); max-height: calc(var(--fl-max-h) - 16px);
+  display: flex; flex-direction: column; width: min(var(--fl-panel-w, 460px), calc(var(--fl-max-w) - 16px));
+  max-height: min(var(--fl-panel-h, calc(var(--fl-max-h) - 16px)), calc(var(--fl-max-h) - 16px));
   border: 1px solid var(--rule); border-radius: 14px; background: color-mix(in srgb, var(--panel) 94%, transparent);
   box-shadow: 0 18px 50px #00000040; backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); overflow: hidden;
 }
+/* The resize handles straddle the edges of the panel that move as its size changes; the corner lies over both. */
+.fl-frame { position: relative; }
+.fl-grip { position: absolute; z-index: 2; }
+.fl-grip::after { content: ""; position: absolute; inset: 3px; border-radius: var(--radius-xs); }
+.fl-grip[data-hover]::after, .fl-grip[data-dragging]::after, .fl-grip:focus-visible::after { background: var(--me); opacity: .5; }
+.fl-grip:focus-visible { outline: 0; }
+.fl-grip[data-edge="left"], .fl-grip[data-edge="right"] { top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+.fl-grip[data-edge="top"], .fl-grip[data-edge="bottom"] { left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
+.fl-grip:is([data-edge="tl"], [data-edge="tr"], [data-edge="bl"], [data-edge="br"]) { width: 18px; height: 18px; }
+.fl-grip:is([data-edge="tl"], [data-edge="br"]) { cursor: nwse-resize; }
+.fl-grip:is([data-edge="tr"], [data-edge="bl"]) { cursor: nesw-resize; }
+.fl-grip:is([data-edge="left"], [data-edge="tl"], [data-edge="bl"]) { left: -4px; }
+.fl-grip:is([data-edge="right"], [data-edge="tr"], [data-edge="br"]) { right: -4px; }
+.fl-grip:is([data-edge="top"], [data-edge="tl"], [data-edge="tr"]) { top: -4px; }
+.fl-grip:is([data-edge="bottom"], [data-edge="bl"], [data-edge="br"]) { bottom: -4px; }
 .fl-head { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-10) var(--space-12); border-bottom: 1px solid var(--rule); }
 .fl-head h2 { margin: 0; font-size: var(--text-body); font-weight: 600; }
 .fl-meta { font: var(--text-meta) var(--mono); color: var(--faint); font-feature-settings: "tnum"; }

@@ -155,6 +155,13 @@ func mouseButtonsUp() bool {
 	return objc.Send[uint](objc.ID(class("NSEvent")), sel("pressedMouseButtons")) == 0
 }
 
+// mouseLocation is where the pointer is on the screens now; it runs on the
+// main thread.
+func mouseLocation() window.Point {
+	at := objc.Send[point](objc.ID(class("NSEvent")), sel("mouseLocation"))
+	return window.Point{X: at.X, Y: mainScreenHeight() - at.Y}
+}
+
 // The NSTrackingArea options that report the mouse over a window that is
 // not key: entered and exited, moved, always active, over the visible rect.
 const floatTracking = 0x01 | 0x02 | 0x80 | 0x200
