@@ -13,6 +13,7 @@ import (
 	"github.com/wloophq/wloop/internal/api"
 	"github.com/wloophq/wloop/internal/brand"
 	"github.com/wloophq/wloop/internal/config"
+	"github.com/wloophq/wloop/internal/i18n"
 	"github.com/wloophq/wloop/internal/plugins/host"
 	"github.com/wloophq/wloop/pkg/plugin"
 )
@@ -83,12 +84,24 @@ func (e *Env) pluginCheck(ctx context.Context, cfg config.Config, p host.Plugin,
 		return check{markMissing, name, info + ", the daemon does not run it", "restart the daemon: " + brand.Command + " app install"}
 	case h.Status == "down":
 		return check{markMissing, name, fmt.Sprintf("%s, down in the daemon: %s", info, h.Reason), "the daemon's log names why"}
+	case !h.FailingSince.IsZero():
+		return check{markMissing, name, info + ", " + e.word(api.PluginReportFailing, map[string]any{
+			"since": h.FailingSince.Local().Format("2006-01-02 15:04"), "reason": strings.ReplaceAll(h.Reason, "\n", "; ")}), "the daemon's log names each failure"}
 	case h.Status == "degraded":
 		return check{markInfo, name, fmt.Sprintf("%s, degraded: %s", info, h.Reason), ""}
 	case h.Reason != "":
 		return check{markOK, name, fmt.Sprintf("%s, %s: %s", info, h.Status, h.Reason), ""}
 	}
 	return check{markOK, name, info + ", " + h.Status, ""}
+}
+
+// word is the client string key in the loaded locale, filled with params.
+func (e *Env) word(key string, params map[string]any) string {
+	text := key
+	if forms := e.loadedIntents().Strings[key]; forms["other"] != "" {
+		text = forms["other"]
+	}
+	return i18n.Interpolate(text, params)
 }
 
 // pluginProtocol starts p's binary, checking it has checksum when set, and

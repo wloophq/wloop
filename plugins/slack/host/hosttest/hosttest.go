@@ -49,6 +49,9 @@ type Host struct {
 	// Disabled says a provider is disabled: an ApplyItems with an op on one
 	// of its units fails whole, as the host's ledger does.
 	Disabled func(p unit.ProviderID) bool
+	// RefuseReport fails a Report whose snapshots it returns an error for,
+	// keeping none of them; nil accepts every one.
+	RefuseReport func(snaps []src.Snapshot) error
 
 	mu        sync.Mutex
 	seq       int
@@ -129,6 +132,11 @@ func (h *Host) now() time.Time {
 func (h *Host) Report(_ context.Context, snaps []src.Snapshot) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.RefuseReport != nil {
+		if err := h.RefuseReport(snaps); err != nil {
+			return err
+		}
+	}
 	h.reports = append(h.reports, slices.Clone(snaps))
 	if h.latest == nil {
 		h.latest = map[unit.Unit]src.Snapshot{}

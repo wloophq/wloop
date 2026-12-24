@@ -54,12 +54,15 @@ type running struct {
 	// of each pull request's last report.
 	reportMu sync.Mutex
 	reported map[pr.Ref]reported
-	dirtyMu  sync.Mutex
-	dirty    map[pr.Ref]bool
+	// allOwed is set while a report of every pull request failed before it knew which.
+	allOwed bool
+	dirtyMu sync.Mutex
+	dirty   map[pr.Ref]bool
 
 	loadedMu sync.Mutex
 	loaded   bool
 	loadErr  string
+	reports  src.Failures
 
 	// loop is the loop's name, as the items it asks of the user name it.
 	loop string
@@ -222,6 +225,15 @@ func (r *running) report(ctx context.Context, all bool) error {
 	}
 	r.reportMu.Lock()
 	defer r.reportMu.Unlock()
+	err := r.reportOwed(ctx, all || r.allOwed)
+	if err == nil || ctx.Err() == nil {
+		r.reports.Note(r.now(), err)
+	}
+	return err
+}
+
+func (r *running) reportOwed(ctx context.Context, all bool) error {
+	r.allOwed = all
 	r.dirtyMu.Lock()
 	refs := make([]pr.Ref, 0, len(r.dirty))
 	for ref := range r.dirty {
@@ -239,6 +251,7 @@ func (r *running) report(ctx context.Context, all bool) error {
 			refs = append(refs, p.Ref)
 		}
 	}
+	r.allOwed = false
 	if len(refs) == 0 {
 		return nil
 	}
@@ -742,9 +755,7 @@ func (r *running) retain(ctx context.Context) error {
 // which the host waits for before it counts the plugin loaded.
 func (r *running) load(ctx context.Context) {
 	err := r.retain(ctx)
-	if rerr := r.report(ctx, true); err == nil {
-		err = rerr
-	}
+	_ = r.report(ctx, true) // Health tells its failure.
 	r.loadedMu.Lock()
 	defer r.loadedMu.Unlock()
 	r.loaded = true

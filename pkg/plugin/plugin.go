@@ -15,6 +15,7 @@ package plugin
 import (
 	"context"
 	"os"
+	"time"
 
 	goplugin "github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
@@ -98,6 +99,9 @@ const (
 type Health struct {
 	Status Status
 	Reason string
+	// FailingSince is since when the kind fails to finish its report of its
+	// units, whose last error Reason names; zero while its reports land.
+	FailingSince time.Time
 }
 
 // StartRequest is what the host gives a kind when it starts it.

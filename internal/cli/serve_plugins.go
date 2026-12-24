@@ -425,7 +425,7 @@ func (e *Env) pluginHealth(ctx context.Context) []api.PluginHealth {
 			out = append(out, api.PluginHealth{ID: id, Status: "down", Reason: err.Error()})
 			continue
 		}
-		out = append(out, api.PluginHealth{ID: id, Status: pluginStatus(h.Status), Reason: h.Reason})
+		out = append(out, api.PluginHealth{ID: id, Status: pluginStatus(h.Status), Reason: h.Reason, FailingSince: h.FailingSince})
 	}
 	return out
 }

@@ -92,6 +92,8 @@ type fakeHost struct {
 	failOn func([]src.Fact) bool
 	short  bool
 	holdOn [][]src.Fact
+	// refuse fails every Report, keeping none.
+	refuse error
 }
 
 func (h *fakeHost) Holds(_ context.Context, predicate string, facts [][]src.Fact) ([]src.Holding, error) {
@@ -134,6 +136,9 @@ func (h *fakeHost) host() src.Host {
 func (h *fakeHost) Report(_ context.Context, snaps []src.Snapshot) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.refuse != nil {
+		return h.refuse
+	}
 	h.reports = append(h.reports, snaps)
 	return nil
 }

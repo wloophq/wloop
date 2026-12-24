@@ -146,9 +146,12 @@ func (p *Plugin) Health(context.Context) (sdk.Health, error) {
 		return sdk.Health{Status: sdk.StatusLoading, Reason: "starting"}, nil
 	}
 	loaded, why := r.isLoaded()
+	failing, since := r.reports.Last()
 	switch {
 	case !loaded:
 		return sdk.Health{Status: sdk.StatusLoading, Reason: "reporting the pull requests"}, nil
+	case !since.IsZero():
+		return sdk.Health{Status: sdk.StatusDegraded, Reason: "reporting the pull requests: " + failing, FailingSince: since}, nil
 	case why != "":
 		return sdk.Health{Status: sdk.StatusDegraded, Reason: "reporting the pull requests: " + why}, nil
 	}

@@ -2,7 +2,9 @@ package github
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -243,5 +245,51 @@ func TestTheRevGrowsOnlyWhenTheReportChanges(t *testing.T) {
 	h.record(src.Event{Unit: ref.Unit(), Kind: pr.KindReview, Key: "r1", Actor: "bruno", At: testAt.Add(-time.Hour), Data: []byte("CHANGES_REQUESTED:h7")})
 	if changed := notify(); changed <= first {
 		t.Fatalf("a changed report kept rev %d, was %d", changed, first)
+	}
+}
+
+func TestHealthNamesAReportThatFailsUntilOneLands(t *testing.T) {
+	ctx := context.Background()
+	h := &fakeHost{}
+	p := started(t, &githubGraphQL{}, h)
+	ref := mine(t, p)
+	notify := func(refuse error) error {
+		h.mu.Lock()
+		h.refuse = refuse
+		h.mu.Unlock()
+		return p.Notify(ctx, []sdk.Unit{ref.Unit()}, []sdk.Topic{sdk.TopicEvents})
+	}
+	if err := notify(errors.New("the store is full")); err == nil {
+		t.Fatal("the refusal was lost")
+	}
+	if got, err := p.Health(ctx); err != nil || got.Status != sdk.StatusDegraded || !got.FailingSince.Equal(testAt) || !strings.Contains(got.Reason, "the store is full") {
+		t.Fatalf("while the report fails: %+v %v", got, err)
+	}
+	if err := notify(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := p.Health(ctx); err != nil || got != (sdk.Health{Status: sdk.StatusServing}) {
+		t.Fatalf("after one landed: %+v %v", got, err)
+	}
+}
+
+func TestAReportOfEveryPullRequestThatCouldNotListThemIsOwed(t *testing.T) {
+	h := &fakeHost{}
+	p := started(t, &githubGraphQL{}, h)
+	ref := mine(t, p)
+	if err := p.run.report(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	first := len(h.reported(ref))
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.run.report(ended, true); err == nil {
+		t.Fatal("a report over an ended context succeeded")
+	}
+	if err := p.run.report(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(h.reported(ref)); got != first+1 {
+		t.Fatalf("the pull request was reported %d times, want the owed report after %d", got, first)
 	}
 }

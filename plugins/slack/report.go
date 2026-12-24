@@ -30,6 +30,9 @@ const kindDone = "done"
 // reports the ones that left as gone.
 const reportedCursor = "reported_units"
 
+// reportChunk bounds the units one step of a report reads and sends.
+const reportChunk = 200
+
 // reporter reports the plugin's units to the host: every listed unit once
 // it starts, then the units each store commit or host note changed, and
 // every unit again when a reported fact changes with time alone.
@@ -43,7 +46,8 @@ type reporter struct {
 	due   time.Time
 	sent  map[unit.Unit][32]byte
 	// full is set once a report of every listed unit reached the host.
-	full bool
+	full     bool
+	failures src.Failures
 }
 
 func newReporter(p *plugin) *reporter {
@@ -154,11 +158,16 @@ func (r *reporter) flush(ctx context.Context) error {
 		maps.Copy(r.dirty, dirty)
 		r.mu.Unlock()
 	}
+	if err == nil || ctx.Err() == nil {
+		r.failures.Note(r.p.now(), err)
+	}
 	return err
 }
 
 // report sends the snapshots of units, of every listed unit when all, and
-// a gone snapshot of each unit reported before and no longer listed.
+// a gone snapshot of each unit reported before and no longer listed. It goes
+// in chunks: one the host refuses holds no other back, and none is sent after
+// one the host did not answer.
 func (r *reporter) report(ctx context.Context, all bool, units []unit.Unit) error {
 	p := r.p
 	rows := p.rowsSource()
@@ -179,68 +188,109 @@ func (r *reporter) report(ctx context.Context, all bool, units []unit.Unit) erro
 	}
 	slices.SortFunc(units, unit.Compare)
 	units = slices.Compact(units)
+	isListed := make(map[unit.Unit]bool, len(listed))
+	for _, u := range listed {
+		isListed[u] = true
+	}
+	now := p.now()
+	var due time.Time
+	var errs []error
+	for chunk := range slices.Chunk(units, reportChunk) {
+		next, err := r.reportChunk(ctx, rows, all, chunk, isListed, now)
+		if err != nil {
+			errs = append(errs, err)
+			if errors.Is(err, src.ErrNoAnswer) || errors.Is(err, src.ErrUnsupported) || ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		due = earliest(due, next)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if all {
+		r.full = true
+		r.due = due
+	} else {
+		r.due = earliest(r.due, due)
+	}
+	sent := slices.Collect(maps.Keys(r.sent))
+	r.mu.Unlock()
+	if all {
+		return r.keep(ctx, sent)
+	}
+	return nil
+}
+
+// reportChunk sends the snapshots of units that differ from what the host
+// last accepted, and returns when one next changes with time alone.
+func (r *reporter) reportChunk(ctx context.Context, rows *slackrows.Provider, all bool, units []unit.Unit, listed map[unit.Unit]bool, now time.Time) (time.Time, error) {
+	p := r.p
 	ins, err := rows.Load(ctx, units)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	tasks, err := p.tasks(ctx, units)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	now := p.now()
 	var snaps []src.Snapshot
 	var due time.Time
+	var gone []unit.Unit
+	sums := map[unit.Unit][32]byte{}
 	r.mu.Lock()
 	sent := maps.Clone(r.sent)
 	r.mu.Unlock()
 	for _, u := range units {
 		in, ok := ins[u]
-		if !ok || !slices.Contains(listed, u) {
+		if !ok || !listed[u] {
 			if _, was := sent[u]; was || all {
 				snaps = append(snaps, src.Snapshot{Unit: u.Wire(), Gone: true, At: now})
-				delete(sent, u)
+				gone = append(gone, u)
 			}
 			continue
 		}
 		snap, next := p.snapshot(u, in, tasks[u.Wire()], now)
-		if !next.IsZero() && (due.IsZero() || next.Before(due)) {
-			due = next
-		}
+		due = earliest(due, next)
 		sum := digest(snap)
 		if old, was := sent[u]; was && old == sum {
 			continue
 		}
 		snap.Rev = uint64(now.UnixNano())
-		sent[u] = sum
+		sums[u] = sum
 		snaps = append(snaps, snap)
 	}
-	if len(snaps) > 0 {
-		if p.host.Host.Reporter == nil {
-			return src.ErrUnsupported
-		}
-		if err := p.host.Host.Reporter.Report(ctx, snaps); err != nil {
-			return err
-		}
+	if len(snaps) == 0 {
+		return due, nil
+	}
+	if p.host.Host.Reporter == nil {
+		return time.Time{}, src.ErrUnsupported
+	}
+	if err := p.host.Host.Reporter.Report(ctx, snaps); err != nil {
+		return time.Time{}, err
 	}
 	r.mu.Lock()
-	r.sent = sent
-	if all {
-		r.full = true
+	defer r.mu.Unlock()
+	maps.Copy(r.sent, sums)
+	for _, u := range gone {
+		delete(r.sent, u)
 	}
-	switch {
-	case all:
-		r.due = due
-	case !due.IsZero() && (r.due.IsZero() || due.Before(r.due)):
-		r.due = due
-	}
-	r.mu.Unlock()
-	if all {
-		return r.keep(ctx, slices.Collect(maps.Keys(sent)))
-	}
-	return nil
+	return due, nil
 }
 
+// earliest is the earlier of a and b, a zero one being none.
+func earliest(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// digest is s's content but its time, which moves with every report.
 func digest(s src.Snapshot) [32]byte {
+	s.At = time.Time{}
 	raw, _ := json.Marshal(s)
 	return sha256.Sum256(raw)
 }
